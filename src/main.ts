@@ -47,7 +47,7 @@ async function main() {
   let most = 0;
   DefaultLoadingManager.onProgress = (_, done, all) => {
     most = Math.max(most, done / all);
-    if ($<HTMLButtonElement>('ranked').disabled) $('ranked-info').textContent = `Loading the room, ${Math.round(most * 100)}%`;
+    if ($<HTMLButtonElement>('ranked').disabled) $('ranked-info').textContent = most < 1 ? `Loading the room, ${Math.round(most * 100)}%` : 'Setting up the room';
   };
   // Everything the first room needs is asked for at once, not after the physics engine. A failure shows up below, where it is used.
   const tools = makeKit();

@@ -4,5 +4,5 @@
     "strict": true, "noUnusedLocals": true, "noUnusedParameters": true, "noEmit": true, "skipLibCheck": true,
     "allowImportingTsExtensions": true, "erasableSyntaxOnly": true, "resolveJsonModule": true, "types": ["node", "vite/client"]
   },
-  "include": ["src", "tools", "test", "worker"]
+  "include": ["src", "tools", "test", "worker", "vite.config.ts"]
 }
