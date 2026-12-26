@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Rage Room</title>
+<meta name="description" content="Smash up a living room, an office and an antiques gallery with real physics. Free, in the browser, on a computer or phone.">
+<meta property="og:title" content="Rage Room">
+<meta property="og:description" content="Three rooms, 60 seconds each. Break everything.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23ff5a2a'/%3E%3Cpath d='M17 3l-3 9 5 2-6 6 4 2-3 8M14 12L4 9M19 14l10-3M13 20L5 25M17 22l9 4' stroke='%230d0c0b' stroke-width='2.4' fill='none'/%3E%3C/svg%3E">
+<style>
+  :root { --ink: #f5efe6; --hot: #ff5a2a; --dark: #0d0c0b; --big: Impact, Haettenschweiler, 'Arial Narrow Bold', 'Helvetica Neue Condensed Bold', sans-serif; --mono: ui-monospace, Menlo, Consolas, monospace; }
+  html, body { margin: 0; height: 100%; background: var(--dark); overflow: hidden; font: 16px/1.4 system-ui, sans-serif; color: var(--ink); }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 3px solid #ffd23f; outline-offset: 2px; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .playing #view { cursor: none; }
+  #fade { position: fixed; inset: 0; background: #000; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #fade.on { opacity: 1; }
+  #fade::after { content: 'Setting up the room'; position: absolute; left: 0; right: 0; top: 46%; text-align: center; font: 400 28px var(--big); opacity: 0; }
+  #fade.on::after { animation: late .2s .8s forwards; }
+  @keyframes late { to { opacity: 1; } }
+
+  /* Over the room */
+  #hud { position: fixed; inset: 0; pointer-events: none; display: none; text-shadow: 0 1px 3px rgb(0 0 0 / 80%); }
+  .playing #hud { display: block; }
+  #aim { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: rgb(255 255 255 / 80%); }
+  #hint { position: absolute; left: 50%; top: calc(50% + 22px); transform: translateX(-50%); font-weight: 600; font-size: 14px; }
+  #hint:not(:empty)::before { content: 'E'; display: inline-block; margin-right: 7px; padding: 0 6px; border: 1.5px solid currentColor; border-radius: 4px; font-size: 12px; }
+  .touch #hint::before { display: none !important; }
+  #score { position: absolute; left: calc(22px + env(safe-area-inset-left)); top: 14px; font-family: var(--big); }
+  #money { font-size: 40px; line-height: 1; }
+  #combo { margin-left: 10px; font-size: 26px; color: var(--hot); }
+  #timer { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); font: 52px/1 var(--big); }
+  #timer.late { color: #ff3b22; }
+  #goals { position: absolute; left: calc(22px + env(safe-area-inset-left)); top: 62px; margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.6; }
+  #goals li::before { content: '\25CB'; margin-right: 8px; }
+  #goals .done { opacity: .75; text-decoration: line-through; }
+  #goals .done::before { content: '\25CF'; color: var(--hot); }
+  #rage { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: 230px; text-align: center; font-size: 13px; font-weight: 600; }
+  #rage div { height: 9px; margin-bottom: 4px; background: rgb(0 0 0 / 55%); border-radius: 5px; overflow: hidden; }
+  #meter { display: block; height: 100%; background: var(--hot); transform-origin: left; transform: scaleX(0); }
+  #rage span { visibility: hidden; }
+  #rage.ready span { visibility: visible; color: #ffb39c; }
+  #tool { position: absolute; right: 22px; bottom: 18px; opacity: .85; font-weight: 600; }
+  #pops b { position: absolute; left: 0; top: 0; opacity: 0; font-family: var(--big); font-weight: 400; color: #fff3a8; white-space: nowrap; will-change: transform; }
+  #say { position: absolute; left: 0; right: 0; top: 27%; text-align: center; opacity: 0; transition: opacity .25s; }
+  #say.on { opacity: 1; }
+  #say b { display: block; font: 400 64px/1 var(--big); }
+  #say span { font-size: 18px; font-weight: 600; }
+  #red { position: absolute; inset: 0; opacity: 0; transition: opacity .3s; box-shadow: inset 0 0 140px 20px rgb(255 50 20 / 45%); }
+  .raging #red { opacity: 1; }
+
+  /* Menus */
+  .sheet { position: fixed; inset: 0; display: none; overflow: auto; padding: max(18px, env(safe-area-inset-top)) max(28px, env(safe-area-inset-right)) 18px max(28px, env(safe-area-inset-left)); box-sizing: border-box; background: linear-gradient(90deg, rgb(13 12 11 / 92%), rgb(13 12 11 / 62%)); }
+  .at-menu #menu, .at-pause #pause, .at-receipt #receipt { display: grid; }
+  #menu { grid-template-columns: minmax(270px, 380px) minmax(300px, 520px); gap: 18px 56px; align-content: safe center; justify-content: center; }
+  h1 { margin: 0; font: 400 clamp(56px, 9vw, 108px)/.86 var(--big); letter-spacing: -.01em; }
+  h1 i { display: block; font-style: normal; color: var(--hot); }
+  label { display: block; margin-top: 14px; font-size: 14px; font-weight: 600; }
+  input[type=text] { display: block; width: 100%; box-sizing: border-box; margin-top: 5px; padding: 10px 12px; font-size: 17px; background: rgb(255 255 255 / 10%); border: 1.5px solid rgb(255 255 255 / 28%); border-radius: 5px; user-select: text; -webkit-user-select: text; }
+  input[type=text]::placeholder { color: rgb(245 239 230 / 62%); }
+  #oops { min-height: 20px; margin: 6px 0 0; font-size: 14px; color: #ffb39c; }
+  .mode { display: block; box-sizing: border-box; width: 100%; margin: 0 0 10px; padding: 13px 18px; text-align: left; border: 0; border-radius: 5px; background: rgb(255 255 255 / 11%); }
+  .mode:hover { background: rgb(255 255 255 / 19%); }
+  .mode b { display: block; font: 400 29px/1.1 var(--big); }
+  .mode span { font-size: 14px; opacity: .9; }
+  #ranked { background: var(--hot); color: #160703; } #ranked:hover { background: #ff7448; }
+  #ranked span { opacity: 1; }
+  .mode:disabled { cursor: default; opacity: .55; }
+  #free { cursor: default; } #free:hover { background: rgb(255 255 255 / 11%); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+  .row button, .plain { padding: 8px 14px; font-weight: 600; font-size: 15px; border: 1.5px solid rgb(255 255 255 / 42%); border-radius: 5px; background: none; }
+  .row button:hover, .plain:hover { background: rgb(255 255 255 / 15%); }
+  .settings { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; }
+  .settings label { margin: 0; display: flex; align-items: center; gap: 8px; min-height: 34px; }
+  .settings input[type=range] { width: 100px; accent-color: var(--hot); }
+  .settings input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--hot); }
+  #tunes { display: flex; }
+  #tunes button, .settings select, #device { min-height: 34px; box-sizing: border-box; border: 1.5px solid rgb(255 255 255 / 32%); border-radius: 5px; background: rgb(28 25 22 / 80%); color: inherit; font: 600 14px system-ui, sans-serif; }
+  #tunes button { width: 34px; font-size: 20px; line-height: 1; } #track { width: 268px; max-width: 44vw; margin: 0 4px; padding: 0 6px; } #language { padding: 0 6px; }
+  #device { padding: 0 12px; cursor: pointer; } #device:focus-within { outline: 3px solid #ffd23f; }
+  #own { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  #menu .settings { grid-column: 1 / -1; }
+  #note { grid-column: 1 / -1; margin: 0; font-size: 13.5px; max-width: 76ch; opacity: .88; }
+  #pause { align-content: center; justify-items: center; gap: 16px; background: rgb(13 12 11 / 78%); }
+  #pause h2 { margin: 0; font: 400 54px/1 var(--big); }
+  .main { padding: 12px 28px; border: 0; border-radius: 5px; background: var(--hot); color: #160703; font-weight: 700; font-size: 18px; }
+  #receipt { grid-template-columns: auto minmax(180px, 260px); justify-content: center; align-content: start; gap: 34px; background: rgb(13 12 11 / 72%); }
+  #paper { width: min(400px, 52vw); }
+  #paper canvas { display: block; width: 100%; filter: drop-shadow(0 14px 30px rgb(0 0 0 / 60%)); }
+  #after { position: sticky; top: 24px; align-self: start; display: grid; gap: 12px; }
+  #after p { margin: 0; font-size: 15px; }
+  #after b { font: 400 46px/1 var(--big); }
+  #rank:empty { display: none; } #rank b { display: block; font-size: 34px; color: var(--hot); }
+  #oops:not(:empty) + .link { margin-top: 4px; }
+  .link { padding: 4px 0; border: 0; background: none; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+  dialog { box-sizing: border-box; width: min(560px, 94vw); max-height: 94vh; padding: 22px 26px; overflow: auto; border: 1.5px solid rgb(255 255 255 / 28%); border-radius: 6px; background: #1b1816; color: var(--ink); }
+  dialog::backdrop { background: rgb(0 0 0 / 65%); }
+  dialog h2 { margin: 0 0 8px; font: 400 32px/1.1 var(--big); } dialog p { margin: 0 0 10px; font-size: 15px; }
+  dialog .row { align-items: end; margin: 0 0 12px; } dialog .row label { flex: 1 1 260px; margin: 0; } dialog input[type=text] { font: 14px var(--mono); }
+  #erase { border-color: #ff8d6b; color: #ffb39c; }
+
+  /* Phone controls */
+  #controls, #turn, .touch .keys { display: none; }
+  .touch.playing #controls { display: block; }
+  .touch #tool { right: 50%; transform: translateX(50%); bottom: 4px; font-size: 13px; }
+  .touch #rage { bottom: 26px; width: 150px; } .touch #rage span { display: none; }
+  .touch #money { font-size: 28px; } .touch #timer { font-size: 38px; } .touch #goals { top: 48px; font-size: 12px; line-height: 1.45; } .touch #say b { font-size: 44px; }
+  .touch #score, .touch #goals { left: calc(92px + env(safe-area-inset-left)); }
+  #controls { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #walk, #look { position: fixed; top: 0; bottom: 0; width: 50%; touch-action: none; }
+  #walk { left: 0; } #look { right: 0; }
+  #stick { position: fixed; display: none; width: 0; height: 0; pointer-events: none; }
+  #stick::before { content: ''; position: absolute; inset: -48px; width: 96px; height: 96px; border: 2px solid rgb(255 255 255 / 30%); border-radius: 50%; box-sizing: border-box; }
+  #stick i { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; border-radius: 50%; background: rgb(255 255 255 / 45%); }
+  #controls button { position: fixed; touch-action: none; width: 60px; height: 60px; border-radius: 50%; border: 2px solid rgb(255 255 255 / 40%); background: rgb(12 11 10 / 45%); color: #fff; font: 600 13px system-ui, sans-serif; padding: 0; }
+  #controls button.on { background: rgb(226 80 44 / 70%); }
+  #controls #swing { width: 92px; height: 92px; font-size: 16px; right: calc(26px + env(safe-area-inset-right)); bottom: 34px; background: rgb(226 80 44 / 55%); }
+  #grab { right: calc(134px + env(safe-area-inset-right)); bottom: 22px; }
+  #kick { right: calc(126px + env(safe-area-inset-right)); bottom: 96px; }
+  #jump { right: calc(54px + env(safe-area-inset-right)); bottom: 142px; }
+  #crouch { left: calc(18px + env(safe-area-inset-left)); top: 84px; }
+  #stop { left: calc(18px + env(safe-area-inset-left)); top: 14px; }
+  #swap { right: calc(18px + env(safe-area-inset-right)); top: 14px; }
+  #controls #fury { right: calc(202px + env(safe-area-inset-right)); bottom: 62px; display: none; background: var(--hot); }
+  #hud:has(.ready) ~ #controls #fury { display: block; }
+  @media (max-height: 480px) {
+    #menu { gap: 8px 30px; } h1 { font-size: 46px; } h1 i { display: inline; } label { margin-top: 7px; } input[type=text] { padding: 7px 10px; }
+    .mode { padding: 7px 14px; margin-bottom: 7px; } .mode b { font-size: 21px; } .mode span { font-size: 13px; }
+  }
+  @media (orientation: portrait) { .touch #turn { display: grid; place-content: center; position: fixed; inset: 0; background: var(--dark); font-size: 20px; } }
+  @media (prefers-reduced-motion: reduce) { #fade, #say, #red { transition: none; } }
+</style>
+</head>
+<body class="at-menu">
+<canvas id="view"></canvas>
+<div id="hud">
+  <div id="red"></div>
+  <div id="aim"></div>
+  <div id="hint"></div>
+  <div id="score"><span id="money">$0</span><span id="combo"></span></div>
+  <div id="timer"></div>
+  <ul id="goals"></ul>
+  <div id="pops"></div>
+  <div id="say" role="status"><b></b><span></span></div>
+  <div id="rage"><div><i id="meter"></i></div><span class="keys">Press R to unleash rage</span></div>
+  <div id="tool"></div>
+</div>
+<div id="controls">
+  <div id="walk"></div><div id="look"></div>
+  <div id="stick"><i></i></div>
+  <button id="swing">Swing</button><button id="grab">Grab</button><button id="kick">Kick</button>
+  <button id="jump">Jump</button><button id="crouch">Crouch</button><button id="swap">Tool</button>
+  <button id="stop">Pause</button><button id="fury">Rage</button>
+</div>
+<div id="fade"></div>
+<main id="menu" class="sheet">
+  <div>
+    <h1>Rage <i>Room</i></h1>
+    <label>Your name
+      <input id="name" type="text" maxlength="24" autocomplete="nickname" spellcheck="false">
+    </label>
+    <label>Write it, then smash it
+      <input id="text" type="text" maxlength="60" autocomplete="off" placeholder="It shows up on the TV and paintings">
+    </label>
+    <p id="oops" role="alert"></p>
+    <button id="privacy" class="link">Privacy and save code</button>
+  </div>
+  <div>
+    <button id="ranked" class="mode" disabled><b>Ranked Sprint</b><span id="ranked-info">Loading the room</span></button>
+    <button id="daily" class="mode" disabled><b>Daily Demolition</b><span id="daily-info"></span></button>
+    <div id="free" class="mode"><b>Free Rage</b><span id="free-info"></span><div class="row" id="rooms"></div></div>
+  </div>
+  <div class="settings" id="settings">
+    <label>Sound <input id="volume" type="range" min="0" max="1" step="0.05"></label>
+    <label>Music <input id="music" type="range" min="0" max="1" step="0.05"></label>
+    <span id="tunes"><button id="prev" aria-label="Previous track">&#x2039;</button><select id="track" aria-label="Track"></select><button id="next" aria-label="Next track">&#x203A;</button></span>
+    <select id="language" aria-label="Language of the songs" hidden></select>
+    <label id="device">Play from my device<input id="own" type="file" accept="audio/*" multiple></label>
+    <label><input id="shake" type="checkbox"> Camera shake</label>
+    <label><input id="flashes" type="checkbox"> Flashing lights</label>
+  </div>
+  <p id="note"><strong>Flashing lights:</strong> sparks and failing lamps can flicker. Switch them off above if that affects you.
+    <span class="keys">Move with WASD, look with the mouse. Hold the left button, flick, let go to swing. E or right click opens, picks up and throws. F kicks, 1 to 6 change tool, Esc pauses.</span></p>
+</main>
+<div id="pause" class="sheet">
+  <h2>Paused</h2>
+  <button id="resume" class="main">Keep smashing</button>
+  <div class="row"><button id="finish">Print the receipt</button><button id="quit">Back to menu</button><button id="gravity">Switch gravity</button></div>
+</div>
+<div id="receipt" class="sheet">
+  <div id="paper"></div>
+  <div id="after">
+    <p id="total"></p>
+    <p id="rank" role="status"></p>
+    <button id="again" class="main">Go again</button>
+    <button id="keep" class="plain">Save picture</button>
+    <button id="home" class="plain">Menu</button>
+  </div>
+</div>
+<dialog id="data" aria-labelledby="data-title">
+  <h2 id="data-title">Privacy and save code</h2>
+  <p>Finishing a Ranked or Daily run sends your name, what you broke and when to the scoreboard, which keeps your name and best scores. Other players never see your name or your score. The person who runs this game can see both, so use a nickname if you like.</p>
+  <p>Free Rage and the text you write to smash stay on this device. There are no ads, cookies or trackers. Cloudflare and GitHub deliver the game, so they handle your internet address as they do for any website.</p>
+  <div class="row"><label>Your save code. Keep it private, like a password.<input id="code" type="text" readonly></label><button id="copy">Copy</button></div>
+  <div class="row"><label>Playing on a new device? Paste your code. It replaces the player on this device.<input id="paste" type="text" autocomplete="off" spellcheck="false" placeholder="RAGE-"></label><button id="use">Use code</button></div>
+  <p id="told" role="status"></p>
+  <div class="row"><button id="erase">Delete my data</button><button id="shut">Close</button></div>
+</dialog>
+<div id="turn">Turn your phone sideways to play</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

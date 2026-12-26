@@ -1,0 +1,13 @@
+name = "rage-room"
+main = "index.ts"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "assets"
+binding = "ASSETS"
+run_worker_first = ["/audio/*", "/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rage-room"
+database_id = "922a6e10-73f9-4ed2-8c33-5c6f0bf3a892"

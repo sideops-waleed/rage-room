@@ -1,0 +1,17 @@
+[
+  { "id": "trk-01-hype-intro", "title": "Steam Off Surge", "languages": ["en", "ur", "hi"], "mood": "energetic", "scenes": ["living", "ranked", "ranked-1"] },
+  { "id": "trk-02-break-wave", "title": "Break Wave", "languages": ["en"], "mood": "energetic", "scenes": ["living", "office"] },
+  { "id": "trk-03-multilang-a", "title": "Sharp Breaks", "languages": ["ur", "hi", "en"], "mood": "aggressive", "scenes": ["office"] },
+  { "id": "trk-04-multilang-b", "title": "Fuse Box", "languages": ["pa", "skr", "en"], "mood": "heavy", "scenes": ["free"] },
+  { "id": "trk-05-multilang-c", "title": "Tension Dip", "languages": ["hi", "ur", "en"], "mood": "driving", "scenes": ["ranked-2", "ranked-3"] },
+  { "id": "trk-06-multilang-d", "title": "Breathing Room", "languages": ["skr", "pa", "en"], "mood": "intense", "scenes": ["daily"] },
+  { "id": "trk-07-gallery-a", "title": "Tense Lulls", "languages": ["mul"], "mood": "tense", "scenes": ["antiques"] },
+  { "id": "trk-08-gallery-b", "title": "Speed Clear", "languages": ["mul"], "mood": "punchy", "scenes": ["ranked", "ranked-3"] },
+  { "id": "trk-09-gallery-c", "title": "No-Tool Brawl", "languages": ["mul"], "mood": "shifting", "scenes": ["free"] },
+  { "id": "trk-10-gallery-d", "title": "Calm Valleys", "languages": ["mul"], "mood": "heavy", "scenes": ["ranked", "daily"] },
+  { "id": "trk-11-saraiki-urdu-low", "title": "Brooding Tension", "languages": ["skr", "ur"], "mood": "brooding", "scenes": ["menu", "antiques"] },
+  { "id": "trk-12-punjabi-dhol-high", "title": "Dhol Peak", "languages": ["pa"], "mood": "aggressive", "scenes": ["free"] },
+  { "id": "trk-13-hindi-urdu-anthem", "title": "Anthem", "languages": ["hi", "ur"], "mood": "dramatic", "scenes": ["ranked-2", "office"] },
+  { "id": "trk-14-english-break-rock", "title": "Break Rock", "languages": ["en"], "mood": "gritty", "scenes": ["living"] },
+  { "id": "trk-15-inst-industrial", "title": "Underground", "languages": ["zxx"], "mood": "kinetic", "scenes": ["office"] }
+]

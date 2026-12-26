@@ -1,0 +1,49 @@
+[
+  {
+    "id": "loop-menu",
+    "title": "Cold Storage",
+    "languages": [
+      "zxx"
+    ],
+    "mood": "brooding",
+    "scenes": [
+      "menu"
+    ],
+    "loop": true,
+    "file": "/audio/loop-menu.m4a",
+    "license": "Original, rendered by tools/music.ts"
+  },
+  {
+    "id": "loop-break",
+    "title": "First Swing",
+    "languages": [
+      "zxx"
+    ],
+    "mood": "energetic",
+    "scenes": [
+      "living",
+      "office",
+      "ranked",
+      "daily"
+    ],
+    "loop": true,
+    "file": "/audio/loop-break.m4a",
+    "license": "Original, rendered by tools/music.ts"
+  },
+  {
+    "id": "loop-gallery",
+    "title": "Museum Hours",
+    "languages": [
+      "zxx"
+    ],
+    "mood": "driving",
+    "scenes": [
+      "antiques",
+      "ranked-3",
+      "free"
+    ],
+    "loop": true,
+    "file": "/audio/loop-gallery.m4a",
+    "license": "Original, rendered by tools/music.ts"
+  }
+]
