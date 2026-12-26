@@ -41,6 +41,7 @@ type Tracked = Mover & { from: Float32Array; to: Float32Array; still: boolean };
 export type Impact = { point: Vector3; energy: number; kinds: string[] };
 
 export const STEP = 1 / 60;
+const STILL = { x: 0, y: 0, z: 0 };
 const pos = new Vector3(), pos2 = new Vector3(), rot = new Quaternion(), rot2 = new Quaternion(), one = new Vector3(1, 1, 1), matrix = new Matrix4();
 
 export class Physics {
@@ -60,6 +61,9 @@ export class Physics {
   sent = new Map<number, string>();
   onLost: (body: RigidBody) => void = () => {};
   onImpact: (impact: Impact) => void = () => {};
+  /** What the player holds; it keeps moving while time stands still. */
+  carried?: RigidBody;
+  private kept?: { speeds: Map<number, { v: Vector3; w: Vector3 }>; blows: (() => void)[] };
   private pending = 0;
 
   constructor() {
@@ -68,11 +72,51 @@ export class Physics {
     this.events = new RAPIER.EventQueue(true);
   }
 
+  get frozen() { return !!this.kept; }
+  /** Stops everything where it is. Speeds are kept and blows wait until time runs on, and then all land at once. */
+  freeze(on: boolean) {
+    if (on === this.frozen) return;
+    if (on) { this.kept = { speeds: new Map(), blows: [] }; this.halt(true); return; }
+    const { speeds, blows } = this.kept!;
+    this.kept = undefined;
+    for (const { body } of this.movers.values()) {
+      if (!body.isValid() || !body.isDynamic()) continue;
+      const kept = speeds.get(body.handle);
+      if (kept) { body.setLinvel(kept.v.clampLength(0, 22), true); body.setAngvel(kept.w.clampLength(0, 20), true); }
+      body.wakeUp();
+    }
+    for (const blow of blows) blow();
+  }
+  /** Takes the speed out of every body. `keep` adds it to what is given back later. */
+  private halt(keep: boolean) {
+    for (const { body } of this.movers.values()) {
+      if (!body.isDynamic() || body === this.carried) continue;
+      const v = body.linvel(), w = body.angvel();
+      if (v.x === 0 && v.y === 0 && v.z === 0 && w.x === 0 && w.y === 0 && w.z === 0) continue;
+      if (keep) {
+        const { speeds } = this.kept!, own = speeds.get(body.handle) ?? { v: new Vector3(), w: new Vector3() };
+        own.v.add(v as Vector3);
+        own.w.add(w as Vector3);
+        speeds.set(body.handle, own);
+      }
+      body.setLinvel(STILL, false);
+      body.setAngvel(STILL, false);
+    }
+  }
+  /** A blow by the player. Returns whether something broke, which has to wait while time stands still. */
+  strike(target: Target, point: Vector3, direction: Vector3, energy: number, cut?: Cut): boolean {
+    if (!this.kept) return target.hit(point, direction, energy, cut);
+    const { by } = this;
+    this.kept.blows.push(() => { if (target.body?.isValid()) { this.by = by; target.hit(point, direction, energy * 1.4, cut); } });
+    return false;
+  }
+
   /** Empties the world for the next room. Nothing may hold on to an old body after this. */
   reset() {
     this.targets.clear();
     this.movers.clear();
     this.sent.clear();
+    this.carried = this.kept = undefined;
     this.by = '';
     this.room = undefined;
     this.pending = 0;
@@ -113,11 +157,14 @@ export class Physics {
       if (this.timeScale === 0) continue;
       this.world.timestep = STEP * this.timeScale;
       beforeStep(this.world.timestep);
+      const { gravity } = this.world;
+      if (this.kept) { this.halt(true); this.world.gravity = STILL; }
       this.world.step(this.events);
+      if (this.kept) { this.halt(false); this.world.gravity = gravity; this.events.drainContactForceEvents(() => {}); }
       for (const m of this.movers.values()) {
         const asleep = m.body.isSleeping();
         if (asleep && m.still) continue;
-        if (!asleep && m.body.isDynamic()) this.contain(m.body);
+        if (!asleep && m.body.isDynamic() && !this.contain(m.body)) continue;
         m.from.set(m.to);
         read(m.body, m.to);
         m.still = asleep;
@@ -130,21 +177,22 @@ export class Physics {
     this.limitDebris();
   }
 
-  /** Heavy furniture can press a tiny shard into the floor or a wall. This puts it back on the surface. */
-  private contain(body: RigidBody) {
-    if (!this.room) return;
+  /** Heavy furniture can press a tiny shard into the floor or a wall. This puts it back on the surface. Returns false if the body has left the room for good. */
+  private contain(body: RigidBody): boolean {
+    if (!this.room) return true;
     const { min, max } = this.room, c = body.worldCom();
     const x = Math.min(max.x, Math.max(min.x, c.x)) - c.x, y = Math.min(max.y, Math.max(min.y, c.y)) - c.y, z = Math.min(max.z, Math.max(min.z, c.z)) - c.z;
-    if (x === 0 && y === 0 && z === 0) return;
+    if (x === 0 && y === 0 && z === 0) return true;
     const out = this.room.openings.find((o) => c.x > o.min.x && c.x < o.max.x && c.z > o.min.z && c.z < o.max.z && c.y < o.max.y);
     if (out) {
       // Thrown out of the window: gone once it has dropped well below the sill.
-      if (c.y < out.min.y - 2.5) { this.onLost(body); this.movers.get(body.handle)?.place(matrix.makeScale(0, 0, 0)); this.remove(body); }
-      return;
+      if (c.y < out.min.y - 2.5) { this.onLost(body); this.movers.get(body.handle)?.place(matrix.makeScale(0, 0, 0)); this.remove(body); return false; }
+      return true;
     }
     const p = body.translation(), v = body.linvel();
     body.setTranslation({ x: p.x + x, y: p.y + y, z: p.z + z }, false);
     body.setLinvel({ x: x === 0 ? v.x : 0, y: y === 0 ? v.y : 0, z: z === 0 ? v.z : 0 }, false);
+    return true;
   }
 
   private collisions() {

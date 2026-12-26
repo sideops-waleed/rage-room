@@ -11,9 +11,10 @@ export const COMBO_GAP = 2500, RAGE_TIME = 5000, CHALLENGE = 1500, MOST_WALLS = 
 const STEP = 0.1, MOST_STEPS = 20;
 export const EVENTS: Record<string, [label: string, value: number]> = {
   blackout: ['Blew the fuses', 500], rocket: ['Rocket extinguisher', 300], short: ['Short circuit', 750], clock: ['Stopped the clock', 250],
+  avalanche: ['Plate avalanche', 600], domino: ['Domino aisle', 800], cans: ['Shook up the drinks', 300], scanner: ['Upset the checkout', 250], rain: ['Glass rain', 900], cascade: ['Power cascade', 900], feedback: ['Blew an amp', 400],
 };
 
-export type Challenge = { id: string; text: string; goal: number; /** Needs this tool, or this kind of reaction, to be possible. */ needs?: string; count: (e: Entry, id: string, tally: Tally) => number };
+export type Challenge = { id: string; text: string; goal: number; /** Needs this tool to be possible. */ needs?: string; /** Only offered where the rooms hold enough of these. */ among?: (id: string) => boolean; count: (e: Entry, id: string, tally: Tally) => number };
 const broke = (e: Entry) => e[1] === 'crack', wrecked = (e: Entry) => e[1] === 'wreck', yes = (b: boolean) => (b ? 1 : 0);
 export const CHALLENGES: Challenge[] = [
   { id: 'throw', text: 'Break 4 things by throwing', goal: 4, count: (e) => yes(broke(e) && e[3] === 'Throw') },
@@ -22,15 +23,17 @@ export const CHALLENGES: Challenge[] = [
   { id: 'bat', text: 'Wreck 5 things with the bat', goal: 5, needs: 'Baseball bat', count: (e) => yes(wrecked(e) && e[3] === 'Baseball bat') },
   { id: 'axe', text: 'Wreck 4 things with the axe', goal: 4, needs: 'Axe', count: (e) => yes(wrecked(e) && e[3] === 'Axe') },
   { id: 'sledge', text: 'Wreck 5 things with the sledgehammer', goal: 5, needs: 'Sledgehammer', count: (e) => yes(wrecked(e) && e[3] === 'Sledgehammer') },
+  { id: 'golf', text: 'Break 6 things with the golf club', goal: 6, needs: 'Golf club', count: (e) => yes(broke(e) && e[3] === 'Golf club') },
+  { id: 'bowl', text: 'Break 4 things with the bowling ball', goal: 4, needs: 'Bowling ball', count: (e) => yes(broke(e) && e[3] === 'Bowling ball') },
   { id: 'katana', text: 'Break 6 things with the katana', goal: 6, needs: 'Katana', count: (e) => yes(broke(e) && e[3] === 'Katana') },
-  { id: 'glass', text: 'Break 12 fragile things', goal: 12, count: (e, id) => yes(broke(e) && FRAGILE.has(id)) },
-  { id: 'screens', text: 'Break 4 screens', goal: 4, count: (e, id) => yes(broke(e) && SCREENS.has(id)) },
+  { id: 'glass', text: 'Break 12 fragile things', goal: 12, among: (id) => FRAGILE.has(id), count: (e, id) => yes(broke(e) && FRAGILE.has(id)) },
+  { id: 'screens', text: 'Break 4 screens', goal: 4, among: (id) => SCREENS.has(id), count: (e, id) => yes(broke(e) && SCREENS.has(id)) },
   { id: 'walls', text: 'Knock plaster off 10 times', goal: 10, count: (e) => yes(e[1] === 'wall') },
-  { id: 'fuses', text: 'Black out a room', goal: 1, needs: 'fuses', count: (e) => yes(e[2] === 'blackout') },
+  { id: 'fuses', text: 'Black out a room', goal: 1, among: (id) => id === 'fuse-box', count: (e) => yes(e[2] === 'blackout') },
   { id: 'chain', text: 'Break 5 things in a chain reaction', goal: 5, count: (e) => yes(broke(e) && e[3] === 'Knock-on') },
   { id: 'combo', text: 'Reach a 2x combo', goal: 1, count: (_, __, t) => yes(t.multiplier >= 2) },
   { id: 'rage', text: 'Unleash rage twice', goal: 2, count: (e) => yes(e[1] === 'rage') },
-  { id: 'big', text: 'Wreck 3 things worth over $1,000', goal: 3, count: (e, id) => yes(wrecked(e) && priceOf(id) > 1000) },
+  { id: 'big', text: 'Wreck 3 things worth over $1,000', goal: 3, among: (id) => priceOf(id) > 1000, count: (e, id) => yes(wrecked(e) && priceOf(id) > 1000) },
 ];
 
 export class Tally {
@@ -40,6 +43,8 @@ export class Tally {
   meter = 0;
   rageUntil = -1;
   longest = 0;
+  /** Price of everything wrecked so far, without bonuses. */
+  worth = 0;
   lines = new Map<string, { count: number; total: number }>();
   best?: { id: string; price: number };
   challenges: { rule: Challenge; have: number; done: boolean }[];
@@ -50,11 +55,14 @@ export class Tally {
   private last = -Infinity;
   private rooms: string[][];
   private double: boolean;
+  /** When set, only these item numbers pay. Breaking anything else costs its price. */
+  private marked?: Set<number>;
 
   /** `rooms` lists what is on the bill in each room of the run. */
-  constructor(rooms: string[][], challenges: Challenge[], double = false) {
+  constructor(rooms: string[][], challenges: Challenge[], double = false, marked?: number[]) {
     this.rooms = rooms;
     this.double = double;
+    this.marked = marked && new Set(marked);
     this.challenges = challenges.map((rule) => ({ rule, have: 0, done: false }));
   }
 
@@ -88,7 +96,16 @@ export class Tally {
       const price = priceOf(id) * (this.double && FRAGILE.has(id) ? 2 : 1);
       base = stage === 1 ? Math.round(price * 0.3) : price - Math.round(price * 0.3);
       label = labelOf(id);
+      if (this.marked && !this.marked.has(i)) {
+        this.chain = 0;
+        this.score -= base;
+        this.line(`Not tagged: ${label}`, -base, stage === 1);
+        return -base;
+      }
+      this.worth += base;
       if (stage === 2 && price > (this.best?.price ?? 0)) this.best = { id, price };
+    } else if (this.marked) {
+      return 0;
     } else if (what === 'wall') {
       if (++this.walls > MOST_WALLS) return 0;
       base = priceOf('wall');

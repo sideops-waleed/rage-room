@@ -1,14 +1,14 @@
 import type { RigidBody } from '@dimforge/rapier3d-simd-compat';
 import {
-  AddEquation, BoxGeometry, type BufferGeometry, Color, CustomBlending, CylinderGeometry, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial,
-  OneFactor, OneMinusSrcAlphaFactor, type PerspectiveCamera, PlaneGeometry, PointLight, Quaternion, type Scene, ShaderMaterial, Vector3,
+  AddEquation, BoxGeometry, type BufferGeometry, CatmullRomCurve3, Color, CustomBlending, CylinderGeometry, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
+  OneFactor, OneMinusSrcAlphaFactor, type PerspectiveCamera, PlaneGeometry, PointLight, Quaternion, type Scene, ShaderMaterial, TubeGeometry, Vector3,
 } from 'three';
 import { glassLook } from './assets.ts';
 import type { Marks } from './marks.ts';
 import { type Physics, RAPIER } from './physics.ts';
 
 /** `flat` bits are thin sheets that drift down instead of dropping. */
-type Chip = { colour: number; count: number; speed: number; size: number; shape: [number, number, number]; long?: boolean; glass?: boolean; flat?: boolean };
+type Chip = { colour: number | number[]; count: number; speed: number; size: number; shape: [number, number, number]; long?: boolean; glass?: boolean; flat?: boolean };
 type Puff = { colour: number; count: number; speed: number; size: number; life: number; gravity: number; drag: number; alpha: number; stretch: number; smoke?: boolean; stain?: boolean };
 
 const CHIPS: Record<string, Chip> = {
@@ -21,6 +21,10 @@ const CHIPS: Record<string, Chip> = {
   fabric: { colour: 0xf2ede0, count: 26, speed: 2.6, size: 0.036, shape: [0.3, 0.02, 1.1], flat: true },
   paper: { colour: 0xece6d6, count: 9, speed: 2.6, size: 0.17, shape: [0.72, 0.002, 1], flat: true },
   leaf: { colour: 0x3f6b2c, count: 12, speed: 2, size: 0.045, shape: [0.35, 0.02, 1], flat: true },
+  sleeve: { colour: [0xe8262f, 0x2f8bd8, 0xf2b01e, 0x26262a, 0xe9e4d6, 0x6b2a86, 0x2f8f4a], count: 9, speed: 3.4, size: 0.3, shape: [1, 0.004, 1], flat: true },
+  note: { colour: 0x7fa37a, count: 26, speed: 3, size: 0.15, shape: [0.44, 0.002, 1], flat: true },
+  coin: { colour: [0xd9b24a, 0xc9ccd0], count: 30, speed: 3.2, size: 0.016, shape: [1, 0.12, 1] },
+  gum: { colour: [0xe8262f, 0x2f8bd8, 0xf2b01e, 0xf4f1ea, 0x2f8f4a, 0xff7ac0], count: 60, speed: 2.6, size: 0.017, shape: [1, 1, 1] },
   soil: { colour: 0x2c1d12, count: 30, speed: 1.8, size: 0.012, shape: [1, 0.8, 1] },
 };
 const PUFFS: Record<string, Puff> = {
@@ -33,6 +37,9 @@ const PUFFS: Record<string, Puff> = {
   water: { colour: 0x9fc0d2, count: 90, speed: 3.6, size: 0.007, life: 1.4, gravity: 9.8, drag: 0.2, alpha: 0.55, stretch: 0.016, stain: true },
   drink: { colour: 0x64091c, count: 80, speed: 3.4, size: 0.007, life: 1.4, gravity: 9.8, drag: 0.25, alpha: 0.95, stretch: 0.014, stain: true },
 };
+
+// Everything else that comes in bottles moves like wine.
+for (const [kind, colour] of Object.entries({ soda: 0x6b3416, milk: 0xe3b9a6, serum: 0x49d66a, slush: 0x2a7fe0, coffee: 0x2b160a, paint: 0x1f7a8c, fizz: 0xd9b45a })) PUFFS[kind] = { ...PUFFS.drink, colour };
 
 const pos = new Vector3(), mat = new Matrix4(), axis = new Vector3(), turn = new Quaternion();
 
@@ -78,7 +85,7 @@ class Chips {
     b.long = !!chip.long;
     b.state = 'fly';
     b.rest = this.below(pos.copy(b.p).addScaledVector(v, 0.3).setY(b.p.y + 0.05));
-    this.mesh.setColorAt(i, new Color(chip.colour).multiplyScalar(0.75 + Math.random() * 0.4));
+    this.mesh.setColorAt(i, new Color(typeof chip.colour === 'number' ? chip.colour : chip.colour[Math.floor(Math.random() * chip.colour.length)]).multiplyScalar(0.75 + Math.random() * 0.4));
     this.mesh.instanceColor!.needsUpdate = true;
   }
 
@@ -220,6 +227,8 @@ class Puffs {
 /** Everything a blow throws into the air, plus its flash and the jolt it gives the camera. */
 export class Effects {
   shake = 0;
+  /** How much of the shaking reaches the camera. */
+  steady = 1;
   shaking = true;
   /** Off for players who cannot stand flicker. */
   flashing = true;
@@ -232,10 +241,14 @@ export class Effects {
   private physics: Physics;
   private flash = new PointLight(0x9fd0ff, 0, 5, 2);
   private arcs: { body: RigidBody; left: number }[] = [];
+  private scene: Scene;
+  private bolts: { mesh: Mesh; left: number }[] = [];
+  private hot = new MeshBasicMaterial({ color: new Color(5, 9, 18) });
   private tilt = new Vector3();
   private tiltSpeed = new Vector3();
 
   constructor(scene: Scene, physics: Physics, marks: Marks, amount: number) {
+    this.scene = scene;
     this.physics = physics;
     this.marks = marks;
     this.solid = new Chips(Math.round(1100 * amount), new MeshStandardMaterial({ roughness: 0.85 }), scene, physics);
@@ -252,7 +265,21 @@ export class Effects {
   clear() {
     for (const part of [this.solid, this.glass, this.sheets, this.puffs]) part.clear();
     this.arcs = [];
+    this.fade(Infinity);
     this.flash.intensity = 0;
+  }
+
+  /** Lightning between two places, gone in a blink. */
+  bolt(from: Vector3, to: Vector3, thick = 1) {
+    const long = from.distanceTo(to), steps = Math.max(4, Math.round(long * 8));
+    const path = Array.from({ length: steps + 1 }, (_, i) => { const p = from.clone().lerp(to, i / steps); return i % steps ? p.add(new Vector3().randomDirection().multiplyScalar(0.05 + long * 0.045)) : p; });
+    const mesh = new Mesh(new TubeGeometry(new CatmullRomCurve3(path, false, 'catmullrom', 0), steps * 2, 0.0045 * thick, 4), this.hot);
+    this.scene.add(mesh);
+    this.bolts.push({ mesh, left: 0.07 + Math.random() * 0.09 });
+    if (this.flashing) { this.flash.position.copy(to); this.flash.intensity = 9 * thick; }
+  }
+  private fade(dt: number) {
+    this.bolts = this.bolts.filter((b) => { if ((b.left -= dt) > 0) return true; this.scene.remove(b.mesh); b.mesh.geometry.dispose(); return false; });
   }
 
   /** A steady stream: `amount` bits, all going one way. */
@@ -280,9 +307,9 @@ export class Effects {
   }
 
   /** A full bottle bursting: thrown drops, a puddle underneath and a splash on a nearby wall. */
-  spill(at: Vector3, direction: Vector3, what: 'drink' | 'water' = 'drink') {
-    this.burst(what, at, direction, what === 'water' ? 2 : 1.2);
-    const { world } = this.physics, colour = what === 'water' ? 0x3c4448 : PUFFS.drink.colour, big = what === 'water' ? 1.9 : 1;
+  spill(at: Vector3, direction: Vector3, what: string, much = false) {
+    this.burst(what, at, direction, much ? 2 : 1.2);
+    const { world } = this.physics, colour = what === 'water' ? 0x3c4448 : PUFFS[what].colour, big = much ? 1.9 : 1;
     for (const [way, reach, size] of [[new Vector3(0, -1, 0), 2.5, 0.75], [direction, 1.8, 0.9]] as const) {
       const hit = world.castRay(new RAPIER.Ray(at, way), reach, true, RAPIER.QueryFilterFlags.ONLY_FIXED);
       if (hit) this.marks.add('splash', at.clone().addScaledVector(way, hit.timeOfImpact), size * big * (0.8 + Math.random() * 0.4), what === 'water' && way.y === 0 ? 0xaab2b4 : colour);
@@ -304,6 +331,7 @@ export class Effects {
     this.glass.update(dt);
     this.sheets.update(dt);
     this.puffs.update(dt);
+    this.fade(dt);
     this.flash.intensity = this.flash.intensity < 0.05 ? 0 : this.flash.intensity * Math.exp(-dt * 14) * (0.8 + Math.random() * 0.4);
     this.arcs = this.arcs.filter((a) => {
       a.left -= dt;
@@ -318,9 +346,9 @@ export class Effects {
       this.tilt.addScaledVector(this.tiltSpeed, h);
     }
     if (!this.shaking) return;
-    const s = this.shake * this.shake, t = performance.now() / 1000;
-    camera.rotation.x += this.tilt.x + Math.sin(t * 71) * s * 0.018;
-    camera.rotation.y += this.tilt.y + Math.sin(t * 83 + 1) * s * 0.018;
-    camera.rotation.z += this.tilt.z + Math.sin(t * 61 + 2) * s * 0.02;
+    const s = this.shake * this.shake * this.steady, t = performance.now() / 1000, tilt = this.tilt.clone().multiplyScalar(this.steady);
+    camera.rotation.x += tilt.x + Math.sin(t * 71) * s * 0.018;
+    camera.rotation.y += tilt.y + Math.sin(t * 83 + 1) * s * 0.018;
+    camera.rotation.z += tilt.z + Math.sin(t * 61 + 2) * s * 0.02;
   }
 }

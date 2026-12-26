@@ -60,6 +60,8 @@ export class Pane {
   private pool: ShardPool;
   private scene: Object3D;
   private whole = -1;
+  /** Collision shape of the unbroken pane. */
+  private face: Collider;
   onBreak: (pane: Pane, point: Vector3, energy: number, first: boolean, pieces: number) => void = () => {};
 
   constructor(options: PaneOptions, physics: Physics, pool: ShardPool, scene: Object3D) {
@@ -79,9 +81,9 @@ export class Pane {
     this.mesh.castShadow = this.mesh.receiveShadow = !options.material.transparent;
     if (sheet) { this.whole = sheet.addInstance(sheet.addGeometry(geometry)); sheet.setMatrixAt(this.whole, this.matrix); } else scene.add(this.mesh);
     this.body = physics.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(position.x, position.y, position.z).setRotation(rotation));
-    const collider = physics.world.createCollider(RAPIER.ColliderDesc.cuboid(width / 2, height / 2, thickness / 2)
+    this.face = physics.world.createCollider(RAPIER.ColliderDesc.cuboid(width / 2, height / 2, thickness / 2)
       .setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(60), this.body);
-    physics.targets.set(collider.handle, { kind: options.kind, body: this.body, hit: (p, d, e) => this.crack(collider, p, d, e) });
+    physics.targets.set(this.face.handle, { kind: options.kind, body: this.body, hit: (p, d, e) => this.crack(p, d, e) });
   }
 
   get kind() { return this.options.kind; }
@@ -109,10 +111,10 @@ export class Pane {
 
   /** Cracks from a blow on a neighbouring pane. */
   spread(point: Vector3, direction: Vector3, energy: number) {
-    if (this.broken) this.release(point, direction, energy, false); else this.crack(undefined, point, direction, energy);
+    if (this.broken) this.release(point, direction, energy, false); else this.crack(point, direction, energy);
   }
 
-  private crack(whole: Collider | undefined, point: Vector3, direction: Vector3, energy: number): boolean {
+  private crack(point: Vector3, direction: Vector3, energy: number): boolean {
     const { sheet } = this.options;
     energy *= this.physics.frail;
     if (energy < this.options.tough) return false;
@@ -121,8 +123,8 @@ export class Pane {
     if (sheet) sheet.setVisibleAt(this.whole, false);
     else {
       this.scene.remove(this.mesh);
-      this.physics.targets.delete(whole!.handle);
-      this.physics.world.removeCollider(whole!, false);
+      this.physics.targets.delete(this.face.handle);
+      this.physics.world.removeCollider(this.face, false);
     }
     const hit = point.clone().applyMatrix4(this.matrix.clone().invert());
     this.shards = this.pattern(new Vector2(hit.x, hit.y), energy);

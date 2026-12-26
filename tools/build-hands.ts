@@ -1,9 +1,10 @@
-// Sculpts the player's work gloves, sleeves and boot as smooth blended solids and writes them to worker/assets/props/hands.glb.
+// Sculpts the player's work gloves, sleeves, boot, overalls and helmet as smooth blended solids and writes them to hands.glb and person.glb.
 // Glove space: the handle runs along Y through the origin, knuckles face -Z, the wrist leaves along +Z. Right hand; the left is its mirror.
 import { Document, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { meshopt } from '@gltf-transform/functions';
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
+import { JOINTS } from '../src/skeleton.ts';
 
 type V = [number, number, number];
 type Field = (x: number, y: number, z: number) => number;
@@ -70,6 +71,78 @@ const boot: Field = (x, y, z) => {
   return Math.min(blend(d, laces, 0.002), blend(sole, d, 0.004));
 };
 
+// ---- the player as others would see them: loose work overalls, a belt, knee pads and a closed helmet
+
+const ball = (x: number, y: number, z: number, c: V, r: V) => {
+  const p = [(x - c[0]) / r[0], (y - c[1]) / r[1], (z - c[2]) / r[2]], k = Math.hypot(...p);
+  return k < 1e-6 ? -Math.min(...r) : (k * (k - 1)) / Math.hypot(p[0] / r[0], p[1] / r[1], p[2] / r[2]);
+};
+const J = JOINTS;
+/** Creases across a limb, strongest at a joint. */
+const crease = (x: number, y: number, z: number, at: V, along: number, size: number, reach: number) =>
+  Math.sin(along * 118 + Math.sin((x + z) * 34 + y * 9) * 1.7) * size * Math.exp(-(((x - at[0]) ** 2 + (y - at[1]) ** 2 + (z - at[2]) ** 2) / reach ** 2));
+
+const torso: Field = (x, y, z) => {
+  let d = blend(ball(x, y, z, [0, 0.95, 0.004], [0.168, 0.14, 0.122]), ball(x, y, z, [0, 1.1, 0], [0.152, 0.17, 0.112]), 0.09);
+  d = blend(d, ball(x, y, z, [0, 1.29, 0.008], [0.178, 0.19, 0.12]), 0.09);
+  d = blend(d, capsule(Math.abs(x), y, z, [0, 1.41, 0.014], [0.15, 1.402, 0.012], 0.062, 0.062), 0.07);
+  return blend(d, capsule(x, y, z, [0, 1.42, 0.014], [0, 1.52, 0.004], 0.06, 0.056), 0.04);
+};
+const overalls: Field = (x, y, z) => {
+  const s = Math.abs(x);
+  let d = torso(x, y, z);
+  // Two layers of cloth bunch above the belt and hang loose at the seat.
+  d += Math.sin(y * 96 + Math.sin(x * 26 + z * 20) * 1.9) * 0.0032 * Math.exp(-(((y - 1.075) / 0.05) ** 2)) + Math.sin(x * 60 + y * 38 + Math.sin(y * 24) * 2) * 0.0018 * Math.exp(-(((y - 1.22) / 0.16) ** 2));
+  let arm = blend(capsule(s, y, z, J.shoulder, J.elbow, 0.064, 0.054), capsule(s, y, z, J.elbow, J.wrist, 0.054, 0.043), 0.02);
+  const down = (s - J.shoulder[0]) * 0.72 - (y - J.shoulder[1]) * 0.694;
+  arm += crease(s, y, z, J.elbow, down, 0.0048, 0.1) + Math.sin(down * 74 + Math.sin(z * 50) * 2) * 0.0016;
+  arm = Math.max(arm, down - 0.545);
+  arm = blend(arm, Math.hypot(Math.hypot((s - J.wrist[0]) * 0.694 + (y - J.wrist[1]) * 0.72, z - J.wrist[2]) - 0.041, down - 0.535) - 0.0055, 0.004); // cuff
+  let leg = blend(capsule(s, y, z, [0.095, 0.93, 0.004], J.knee, 0.096, 0.07), capsule(s, y, z, J.knee, [0.12, 0.16, 0.034], 0.07, 0.068), 0.03);
+  leg += crease(s, y, z, J.knee, y, 0.0052, 0.1) + crease(s, y, z, [0.1, 0.84, -0.04], y + s * 0.5, 0.005, 0.11) + crease(s, y, z, [0.12, 0.2, 0.03], y, 0.0066, 0.085);
+  leg = Math.max(leg, 0.145 - y);
+  leg = blend(leg, Math.hypot(Math.hypot(s - 0.12, z - 0.034) - 0.066, y - 0.152) - 0.005, 0.004); // hem
+  d = blend(blend(d, arm, 0.045), leg, 0.035);
+  // Collar, a zip down the front, chest pockets and their flaps, and a pocket on each thigh.
+  d = blend(d, Math.max(Math.abs(Math.hypot(x, (z - 0.008) * 1.02) - 0.067 - (y - 1.45) * 0.1) - 0.0042, Math.abs(y - 1.478) - 0.03) - 0.0015, 0.006);
+  const front = z < 0 ? 1 : 0;
+  if (front && y > 0.86 && y < 1.44) d += 0.0022 * Math.exp(-((x / 0.004) ** 2)) - 0.0026 * Math.exp(-(((s - 0.014) / 0.006) ** 4));
+  const patch = (u: number, v: number, w: number, h: number) => Math.max(Math.abs(u) - w, Math.abs(v) - h);
+  if (front) for (const [cy, h, lift] of [[1.275, 0.052, 0.0045], [1.318, 0.016, 0.0085]]) d -= lift * smoothstep(-patch(s - 0.083, y - cy, 0.046, h) / 0.004);
+  if (s > 0.12) for (const [cy, h, lift] of [[0.69, 0.07, 0.007], [0.748, 0.02, 0.011]]) d -= lift * smoothstep(-patch(z, y - cy, 0.056, h) / 0.004);
+  return d + wave(x * 0.5, y * 0.5, z * 0.5) * 0.0006;
+};
+const smoothstep = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); };
+
+/** Belt with a buckle, and hard knee pads on straps. */
+const gear: Field = (x, y, z) => {
+  const s = Math.abs(x), waist = torso(x, y, z);
+  let d = Math.max(Math.abs(waist - 0.0075) - 0.0035, Math.abs(y - 1.025) - 0.021) - 0.0012;
+  d = Math.min(d, box(x, y, z, [0, 1.025, -0.133], [0.03, 0.026, 0.006], 0.004));
+  d = Math.min(d, box(s, y, z, [0.118, 1.0, -0.092], [0.032, 0.045, 0.022], 0.01)); // pouches
+  const shin = capsule(s, y, z, [0.1, 0.8, 0], [0.118, 0.2, 0.02], 0.078, 0.069);
+  const cap = Math.max(blend(ball(s, y, z, [0.113, 0.492, -0.052], [0.062, 0.085, 0.043]), ball(s, y, z, [0.113, 0.478, -0.066], [0.042, 0.05, 0.04]), 0.012), z + 0.03);
+  const strap = Math.max(Math.abs(shin - 0.006) - 0.003, Math.min(Math.abs(y - 0.535), Math.abs(y - 0.437)) - 0.011) - 0.001;
+  return Math.min(d, blend(cap, strap, 0.006));
+};
+
+/** Head space for helmet and visor: the origin sits at the top of the neck. */
+const shellOf = (x: number, y: number, z: number) => blend(ball(x, y, z, [0, 0.112, 0.004], [0.122, 0.137, 0.146]), ball(x, y, z, [0, 0.05, -0.045], [0.088, 0.075, 0.1]), 0.06);
+const helmet: Field = (x, y, z) => {
+  let d = shellOf(x, y, z);
+  // Raised spine with vents, a rim around the visor and a rubber edge at the neck.
+  d = blend(d, Math.max(shellOf(x, y, z) - 0.007, Math.abs(x) - 0.024 + Math.max(0, -z) * 0.05, -(y - 0.17)), 0.01);
+  if (y > 0.19 && z < 0.06) d += 0.005 * smoothstep((Math.sin(z * 150) - 0.55) * 4) * (Math.abs(x) < 0.014 ? 1 : 0);
+  const hole = box(x, y, z, [0, 0.112, -0.14], [0.125, 0.056, 0.152], 0.034);
+  d = Math.max(d, -hole);
+  d = Math.min(d, Math.max(Math.abs(shellOf(x, y, z) - 0.003) - 0.005, Math.abs(hole) - 0.006) - 0.001);
+  for (const side of [-1, 1]) d = Math.min(d, Math.max(Math.hypot(y - 0.112, z + 0.002) - 0.027, Math.abs(x - side * 0.124) - 0.009) - 0.002);
+  d = Math.max(d, -(Math.hypot(x, z - 0.01) - 0.078 + Math.max(0, y) * 9), -0.028 - y);
+  const slot = Math.max(Math.abs(y - 0.028) - 0.005, Math.abs(Math.abs(x) - 0.022) - 0.013, z + 0.1);
+  return Math.max(d, -slot);
+};
+const visor: Field = (x, y, z) => Math.max(shellOf(x, y, z) + 0.007, z - 0.03, Math.abs(y - 0.112) - 0.064);
+
 /** Turns a solid into a mesh with one point per surface cell (surface nets). */
 function mesh(field: Field, min: V, max: V, cell: number, target: number) {
   const n = min.map((m, i) => Math.ceil((max[i] - m) / cell) + 1), at = (i: number, j: number, k: number) => i + n[0] * (j + n[1] * k);
@@ -121,19 +194,30 @@ function mesh(field: Field, min: V, max: V, cell: number, target: number) {
 }
 
 await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready]);
-const doc = new Document(), buffer = doc.createBuffer(), scene = doc.createScene();
-for (const [name, field, min, max, cell, target] of [
+type Part = [name: string, field: Field, min: V, max: V, cell: number, triangles: number];
+async function sculpt(file: string, parts: Part[]) {
+  const doc = new Document(), buffer = doc.createBuffer(), scene = doc.createScene();
+  for (const [name, field, min, max, cell, target] of parts) {
+    const m = mesh(field, min, max, cell, target);
+    const attribute = (type: 'VEC3' | 'VEC2' | 'SCALAR', data: Float32Array | Uint32Array) => doc.createAccessor().setType(type).setBuffer(buffer).setArray(data as Float32Array<ArrayBuffer>);
+    const primitive = doc.createPrimitive().setMaterial(doc.createMaterial(name)).setIndices(attribute('SCALAR', new Uint32Array(m.index)))
+      .setAttribute('POSITION', attribute('VEC3', new Float32Array(m.position))).setAttribute('NORMAL', attribute('VEC3', new Float32Array(m.normal))).setAttribute('TEXCOORD_0', attribute('VEC2', new Float32Array(m.uv)));
+    scene.addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(primitive)));
+    console.log(`${name}: ${m.index.length / 3} triangles`);
+  }
+  await doc.transform(meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
+  await new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder }).write(`worker/assets/props/${file}.glb`, doc);
+}
+
+await sculpt('hands', [
   ['glove', glove(0.0165), [-0.07, -0.068, -0.075], [0.09, 0.08, 0.14], 0.0021, 11000],
   ['fist', glove(0.006), [-0.07, -0.068, -0.075], [0.09, 0.08, 0.14], 0.0021, 11000],
   ['boot', boot, [-0.07, -0.02, -0.235], [0.07, 0.33, 0.13], 0.003, 9000],
   ['sleeve', sleeve, [-0.09, -0.095, -0.012], [0.09, 0.095, 0.43], 0.0032, 7000],
-] as [string, Field, V, V, number, number][]) {
-  const m = mesh(field, min, max, cell, target);
-  const attribute = (type: 'VEC3' | 'VEC2' | 'SCALAR', data: Float32Array | Uint32Array) => doc.createAccessor().setType(type).setBuffer(buffer).setArray(data as Float32Array<ArrayBuffer>);
-  const primitive = doc.createPrimitive().setMaterial(doc.createMaterial(name)).setIndices(attribute('SCALAR', new Uint32Array(m.index)))
-    .setAttribute('POSITION', attribute('VEC3', new Float32Array(m.position))).setAttribute('NORMAL', attribute('VEC3', new Float32Array(m.normal))).setAttribute('TEXCOORD_0', attribute('VEC2', new Float32Array(m.uv)));
-  scene.addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(primitive)));
-  console.log(`${name}: ${m.index.length / 3} triangles`);
-}
-await doc.transform(meshopt({ encoder: MeshoptEncoder, level: 'medium' }));
-await new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder }).write('worker/assets/props/hands.glb', doc);
+]);
+await sculpt('person', [
+  ['overalls', overalls, [-0.64, 0.12, -0.2], [0.64, 1.56, 0.2], 0.0062, 26000],
+  ['gear', gear, [-0.24, 0.38, -0.2], [0.24, 1.08, 0.18], 0.0042, 9000],
+  ['helmet', helmet, [-0.16, -0.05, -0.19], [0.16, 0.28, 0.18], 0.0036, 9000],
+  ['visor', visor, [-0.14, 0.04, -0.18], [0.14, 0.18, 0.05], 0.004, 2500],
+]);

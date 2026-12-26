@@ -1,13 +1,14 @@
+import { UNLOCKS } from './modes.ts';
 import type { Player } from './player.ts';
 import type { Hands } from './tools.ts';
 
 const REACH = 48; // thumb travel (px) for full walking speed; further than 1.5 times this runs
 const TURN = 0.0055; // radians per pixel
 
-type Actions = { nextTool: () => void; rage: () => void; pause: () => void };
+type Actions = { nextTool: () => void; rage: () => void; pause: () => void; power: (id: string) => void };
 
 /** Phone controls. Every finger keeps the job it started with, so looking, walking and swinging never mix. */
-export function touchControls(player: Player, hands: Hands, { nextTool, rage, pause }: Actions) {
+export function touchControls(player: Player, hands: Hands, { nextTool, rage, pause, power }: Actions) {
   const { intent } = player;
   const stick = document.getElementById('stick')!, knob = stick.firstElementChild as HTMLElement;
 
@@ -54,4 +55,5 @@ export function touchControls(player: Player, hands: Hands, { nextTool, rage, pa
   track('swap', { down: nextTool });
   track('fury', { down: rage });
   track('stop', { down: pause });
+  for (const { id, key } of UNLOCKS) if (key) track(id, { down: () => power(id) });
 }

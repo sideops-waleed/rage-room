@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Rage Room</title>
-<meta name="description" content="Smash up a living room, an office and an antiques gallery with real physics. Free, in the browser, on a computer or phone.">
+<meta name="description" content="Smash up eight rooms full of things that really break, from a diner to a tech lab. Free, in the browser, on a computer or phone.">
 <meta property="og:title" content="Rage Room">
-<meta property="og:description" content="Three rooms, 60 seconds each. Break everything.">
+<meta property="og:description" content="Eight rooms, real physics, one very bad day. Break everything.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23ff5a2a'/%3E%3Cpath d='M17 3l-3 9 5 2-6 6 4 2-3 8M14 12L4 9M19 14l10-3M13 20L5 25M17 22l9 4' stroke='%230d0c0b' stroke-width='2.4' fill='none'/%3E%3C/svg%3E">
 <style>
   :root { --ink: #f5efe6; --hot: #ff5a2a; --dark: #0d0c0b; --big: Impact, Haettenschweiler, 'Arial Narrow Bold', 'Helvetica Neue Condensed Bold', sans-serif; --mono: ui-monospace, Menlo, Consolas, monospace; }
@@ -45,6 +45,12 @@
   #rage.ready span { visibility: visible; color: #ffb39c; }
   #tool { position: absolute; right: 22px; bottom: 18px; opacity: .85; font-weight: 600; }
   #pops b { position: absolute; left: 0; top: 0; opacity: 0; font-family: var(--big); font-weight: 400; color: #fff3a8; white-space: nowrap; will-change: transform; }
+  #aim::after { content: ''; position: absolute; inset: -20px; border: 2px solid rgb(255 255 255 / 55%); border-radius: 50%; opacity: min(1, var(--ring, 0)); transform: scale(calc(2.1 - 1.4 * min(1, var(--ring, 0)))); }
+  #aim.sweet::after { border: 3px solid #ffd23f; opacity: 1; }
+  .filmed #aim, .filmed #hint, .filmed #tool, .filmed #rage, .filmed #goals, .filmed #powers, .filmed #controls button:not(#swing) { visibility: hidden; }
+  #hud::before, #hud::after { content: ''; position: absolute; left: 0; right: 0; height: 8.5vh; background: #000; transform: scaleY(0); transition: transform .16s; }
+  #hud::before { top: 0; transform-origin: top; } #hud::after { bottom: 0; transform-origin: bottom; }
+  .filmed #hud::before, .filmed #hud::after { transform: none; }
   #say { position: absolute; left: 0; right: 0; top: 27%; text-align: center; opacity: 0; transition: opacity .25s; }
   #say.on { opacity: 1; }
   #say b { display: block; font: 400 64px/1 var(--big); }
@@ -69,7 +75,16 @@
   #ranked { background: var(--hot); color: #160703; } #ranked:hover { background: #ff7448; }
   #ranked span { opacity: 1; }
   .mode:disabled { cursor: default; opacity: .55; }
-  #free { cursor: default; } #free:hover { background: rgb(255 255 255 / 11%); }
+  #single { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; align-items: center; } #single label { margin: 0; }
+  #where { min-height: 38px; padding: 0 8px; border: 1.5px solid rgb(255 255 255 / 42%); border-radius: 5px; background: #2a2623; color: inherit; font: 600 16px system-ui, sans-serif; }
+  #single .mode { margin: 0; padding: 8px 14px; height: 100%; } #single .mode b { font-size: 21px; } #single .mode span { font-size: 13px; } #single #free { grid-column: 1 / -1; }
+  #skins button { padding: 5px 10px; font-size: 13px; } #skins button:disabled { opacity: .62; cursor: default; } #skins button[aria-pressed=true] { background: var(--hot); border-color: var(--hot); color: #160703; }
+  #powers { position: absolute; left: 22px; bottom: 18px; font-size: 13px; font-weight: 600; opacity: .85; white-space: pre; }
+  #fade.white { background: #fff; } #fade.white::after { color: #160703; }
+  #pops .loss { color: #ff6a50; }
+  #frame { position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom)); display: none; align-items: center; justify-content: center; gap: 16px; } .at-photo #frame { display: flex; }
+  #frame .plain, #frame .keys { background: rgb(13 12 11 / 72%); } #frame .keys { padding: 8px 12px; border-radius: 5px; font-size: 14px; }
+  .at-photo #view { cursor: grab; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
   .row button, .plain { padding: 8px 14px; font-weight: 600; font-size: 15px; border: 1.5px solid rgb(255 255 255 / 42%); border-radius: 5px; background: none; }
   .row button:hover, .plain:hover { background: rgb(255 255 255 / 15%); }
@@ -124,6 +139,8 @@
   #crouch { left: calc(18px + env(safe-area-inset-left)); top: 84px; }
   #stop { left: calc(18px + env(safe-area-inset-left)); top: 14px; }
   #swap { right: calc(18px + env(safe-area-inset-right)); top: 14px; }
+  #controls #extras button:not([hidden]) { position: static; width: 52px; height: 52px; font-size: 11px; }
+  #extras { position: fixed; display: flex; gap: 7px; top: 14px; right: calc(88px + env(safe-area-inset-right)); }
   #controls #fury { right: calc(202px + env(safe-area-inset-right)); bottom: 62px; display: none; background: var(--hot); }
   #hud:has(.ready) ~ #controls #fury { display: block; }
   @media (max-height: 480px) {
@@ -147,6 +164,7 @@
   <div id="say" role="status"><b></b><span></span></div>
   <div id="rage"><div><i id="meter"></i></div><span class="keys">Press R to unleash rage</span></div>
   <div id="tool"></div>
+  <div id="powers" class="keys"></div>
 </div>
 <div id="controls">
   <div id="walk"></div><div id="look"></div>
@@ -154,6 +172,7 @@
   <button id="swing">Swing</button><button id="grab">Grab</button><button id="kick">Kick</button>
   <button id="jump">Jump</button><button id="crouch">Crouch</button><button id="swap">Tool</button>
   <button id="stop">Pause</button><button id="fury">Rage</button>
+  <span id="extras"><button id="photo" hidden>Photo</button><button id="moon" hidden>Low grav</button><button id="rewind" hidden>Rewind</button><button id="freeze" hidden>Freeze</button><button id="pulse" hidden>Pulse</button></span>
 </div>
 <div id="fade"></div>
 <main id="menu" class="sheet">
@@ -166,12 +185,21 @@
       <input id="text" type="text" maxlength="60" autocomplete="off" placeholder="It shows up on the TV and paintings">
     </label>
     <p id="oops" role="alert"></p>
+    <div class="row" id="skins" role="group" aria-label="Tool looks"></div>
     <button id="privacy" class="link">Privacy and save code</button>
   </div>
   <div>
     <button id="ranked" class="mode" disabled><b>Ranked Sprint</b><span id="ranked-info">Loading the room</span></button>
     <button id="daily" class="mode" disabled><b>Daily Demolition</b><span id="daily-info"></span></button>
-    <div id="free" class="mode"><b>Free Rage</b><span id="free-info"></span><div class="row" id="rooms"></div></div>
+    <button id="marathon" class="mode" disabled><b>Marathon</b><span id="marathon-info"></span></button>
+    <div id="single">
+      <label for="where">One room, your choice</label><select id="where"></select>
+      <button id="free" class="mode" disabled><b>Free Rage</b><span id="free-info"></span></button>
+      <button id="domino" class="mode" disabled><b>Domino Run</b><span id="domino-info"></span></button>
+      <button id="surgical" class="mode" disabled><b>Surgical Rage</b><span id="surgical-info"></span></button>
+      <button id="brawl" class="mode" disabled><b>No-Tool Brawl</b><span id="brawl-info"></span></button>
+      <button id="speed" class="mode" disabled><b>Speed Clear</b><span id="speed-info"></span></button>
+    </div>
   </div>
   <div class="settings" id="settings">
     <label>Sound <input id="volume" type="range" min="0" max="1" step="0.05"></label>
@@ -181,15 +209,17 @@
     <label id="device">Play from my device<input id="own" type="file" accept="audio/*" multiple></label>
     <label><input id="shake" type="checkbox"> Camera shake</label>
     <label><input id="flashes" type="checkbox"> Flashing lights</label>
+    <label><input id="shots" type="checkbox"> Action shots</label>
   </div>
   <p id="note"><strong>Flashing lights:</strong> sparks and failing lamps can flicker. Switch them off above if that affects you.
-    <span class="keys">Move with WASD, look with the mouse. Hold the left button, flick, let go to swing. E or right click opens, picks up and throws. F kicks, 1 to 6 change tool, Esc pauses.</span></p>
+    <span class="keys">Move with WASD, look with the mouse. Hold the left button, flick, let go to swing. E or right click opens, picks up and throws. F kicks, the number keys or the wheel change tool, Esc pauses.</span></p>
 </main>
 <div id="pause" class="sheet">
   <h2>Paused</h2>
   <button id="resume" class="main">Keep smashing</button>
-  <div class="row"><button id="finish">Print the receipt</button><button id="quit">Back to menu</button><button id="gravity">Switch gravity</button></div>
+  <div class="row"><button id="finish">Print the receipt</button><button id="quit">Back to menu</button></div>
 </div>
+<div id="frame"><span class="keys">Drag to turn, scroll to zoom, WASD to move</span><button id="snap" class="main">Take picture</button><button id="leave" class="plain">Keep smashing</button></div>
 <div id="receipt" class="sheet">
   <div id="paper"></div>
   <div id="after">
@@ -203,7 +233,7 @@
 <dialog id="data" aria-labelledby="data-title">
   <h2 id="data-title">Privacy and save code</h2>
   <p>Finishing a Ranked or Daily run sends your name, what you broke and when to the scoreboard, which keeps your name and best scores. Other players never see your name or your score. The person who runs this game can see both, so use a nickname if you like.</p>
-  <p>Free Rage and the text you write to smash stay on this device. There are no ads, cookies or trackers. Cloudflare and GitHub deliver the game, so they handle your internet address as they do for any website.</p>
+  <p>Marathon, Free Rage, the short games and the text you write to smash stay on this device. There are no ads, cookies or trackers. Cloudflare and GitHub deliver the game, so they handle your internet address as they do for any website.</p>
   <div class="row"><label>Your save code. Keep it private, like a password.<input id="code" type="text" readonly></label><button id="copy">Copy</button></div>
   <div class="row"><label>Playing on a new device? Paste your code. It replaces the player on this device.<input id="paste" type="text" autocomplete="off" spellcheck="false" placeholder="RAGE-"></label><button id="use">Use code</button></div>
   <p id="told" role="status"></p>

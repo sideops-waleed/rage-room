@@ -2,6 +2,7 @@ import { BufferAttribute, Color, CustomBlending, type Group, Mesh, MeshPhysicalM
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import type { PropData } from './destruction.ts';
+import { tiling } from './pictures.ts';
 
 /** Models, textures and music live on their own server; the page itself is static. */
 export const ASSETS: string = import.meta.env.VITE_ASSETS ?? `http://${location.hostname}:8787`;
@@ -37,7 +38,7 @@ const drink = (from: MeshStandardMaterial, depth: number) => new MeshStandardMat
 async function finish(m: MeshStandardMaterial, data: PropData): Promise<MeshStandardMaterial> {
   if (data.liquid?.includes(m.name)) return drink(m, m instanceof MeshPhysicalMaterial ? 0.06 : 0.7);
   // Picture and clock glass comes as see-through metal, which draws black.
-  if (m.transparent && /_glass$/.test(m.name)) { m.map = null; m.color.set(0xffffff); return clearGlass(m); }
+  if (m.transparent && /_glass$/i.test(m.name)) { m.map = null; m.color.set(0xffffff); return clearGlass(m); }
   if (m.name.startsWith('glass') || (m instanceof MeshPhysicalMaterial && m.transmission > 0)) return clearGlass(m);
   if (m.name.startsWith('~')) {
     Object.assign(m, await loadSurface(m.name.slice(1)));
@@ -76,6 +77,7 @@ export const loadModel = (id: string) => once(models, id, async () => {
 });
 
 export const loadSurface = (id: string) => once(surfaces, id, async (): Promise<Surface> => {
+  if (['checker', 'subway', 'slab', 'concrete'].includes(id)) return tiling(id);
   const [map, normalMap, arm] = await Promise.all(['diffuse', 'nor_gl', 'arm'].map((n) => textures.loadAsync(asset(`/textures/${id}-${n}.webp`))));
   map.colorSpace = SRGBColorSpace;
   for (const t of [map, normalMap, arm]) { t.wrapS = t.wrapT = RepeatWrapping; t.anisotropy = 8; }

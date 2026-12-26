@@ -12,6 +12,7 @@ import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 import { cut, volume, type Triangle, type Vertex } from './cut.ts';
 import { MODELS } from './models.ts';
+import { ROOM_MODELS } from './models-rooms.ts';
 import { Build } from './shapes.ts';
 
 type PropConfig = {
@@ -58,7 +59,7 @@ function read(doc: Document, { node: only, pick, omit, scale = 1, centre }: Prop
 
 function model(id: string, doc: Document) {
   const b = new Build();
-  MODELS[id](b);
+  (MODELS[id] ?? ROOM_MODELS[id])(b);
   doc.createScene();
   const rgb = (hex: number) => [16, 8, 0].map((s) => (((hex >> s) & 255) / 255) ** 2.2);
   const materials = b.looks.map(({ name, color = 0xffffff, rough = 0.6, metal = 0, glow }) => {

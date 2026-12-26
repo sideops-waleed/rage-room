@@ -1,16 +1,20 @@
 # Rage Room
 
-Walk into a living room, an office or an antiques gallery and take it apart. Everything has weight, breaks where you hit it and stays where it lands.
+Eight rooms to walk into and take apart: a living room, an office, an antiques gallery, a diner, a corner shop, a penthouse greenhouse, a tech lab and a band's garage. Everything has weight, breaks where you hit it and stays where it lands.
 
 **[Play it](https://sideops-waleed.github.io/rage-room/)** in the browser, on a computer or a phone held sideways. Type a name and swing.
 
 ![A sledgehammer in the antiques gallery](docs/antiques.jpg)
 
 - **Ranked Sprint:** three rooms, 60 seconds each, one worldwide board.
-- **Daily Demolition:** three twists that change every day and are the same for everyone.
-- **Free Rage:** no clock. Lifetime damage unlocks a giant mallet, a bowling cannon and low gravity.
+- **Daily Demolition:** three rooms and three twists that change every day and are the same for everyone.
+- **Marathon:** all eight rooms in a row, 45 seconds each.
+- **Short games:** Domino Run (eight blows), Surgical Rage (red tags only), No-Tool Brawl (fists, kicks and throws) and Speed Clear (80% of the room, as fast as you can).
+- **Free Rage:** no clock. Lifetime damage unlocks tool skins, a giant mallet, a bowling cannon, Photo Mode, Gravity Pulse, Time Freeze, low gravity and Time Rewind.
 
-You see your own best and your worldwide rank, and never anybody else's name or score.
+Rooms react: shop shelves fall like dominoes, a plate stack takes its neighbours with it, server racks arc to the next one and glass rains from the greenhouse roof. Big throws and critical hits cut to a camera outside your head; *Action shots* in the settings turns that off.
+
+You see your own best and, for Ranked and Daily, your worldwide rank. You never see anybody else's name or score. Marathon and the short games keep your best on your device.
 
 ## Controls
 
@@ -20,8 +24,9 @@ You see your own best and your worldwide rank, and never anybody else's name or 
 | Swing | hold the left button, flick, let go | hold Swing, flick, let go |
 | Open, pick up, throw | E or right button | Grab |
 | Run, jump, crouch | Shift, Space, C | push further, Jump, Crouch |
-| Kick, change tool | F, 1 to 6 | Kick, Tool |
+| Kick, change tool | F, 1 to 9 | Kick, Tool |
 | Rage (slow motion, double pay) | R | Rage |
+| Powers, once unlocked, in Free Rage | P, Q, T, G, Z | buttons |
 
 ## How it works
 

@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CATALOG } from '../src/catalog.ts';
-import { daily, free, ranked, ROOMS, TOOLS } from '../src/modes.ts';
-import { antiques } from '../src/rooms/antiques.ts';
-import { living } from '../src/rooms/living.ts';
-import { office } from '../src/rooms/office.ts';
+import { CATALOG, priceOf } from '../src/catalog.ts';
+import { daily, free, marathon, mini, ranked, ROOMS, TOOLS } from '../src/modes.ts';
+import { PLANS } from '../src/rooms/index.ts';
 import { itemsOf } from '../src/rooms/plan.ts';
 import { CHALLENGE, CHALLENGES, type Entry, MOST_WALLS, Tally } from '../src/scoring.ts';
 
-const plans = { living, office, antiques }, rooms = Object.values(plans).map(itemsOf);
+const rooms = Object.values(PLANS).map(itemsOf);
 const run = (entries: Entry[], challenges = [] as typeof CHALLENGES, double = false) => { const t = new Tally(rooms, challenges, double); t.add([0, 'room', 0, '']); return { t, paid: entries.map((e) => t.add(e)) }; };
 const tv = rooms[0].indexOf('tv-flat'), vase = rooms[0].indexOf('vase');
 
@@ -54,17 +52,44 @@ test('fragile things can pay double', () => assert.equal(run([[0, 'crack', vase,
 test('a day is the same for everyone and days differ', () => {
   assert.deepEqual(daily('2026-12-25'), daily('2026-12-25'));
   const days = Array.from({ length: 200 }, (_, i) => daily(new Date(Date.UTC(2027, 0, 1 + i)).toISOString().slice(0, 10)));
+  assert.equal(new Set(days.flatMap((d) => d.rooms)).size, ROOMS.length);
   assert.ok(new Set(days.map((d) => d.modifiers.map((m) => m.id).sort().join())).size > 40);
   for (const d of days) {
     assert.equal(new Set(d.modifiers).size, 3);
-    assert.deepEqual([...d.rooms].sort(), [...ROOMS].sort());
+    assert.equal(new Set(d.rooms).size, 3);
+    assert.ok(d.rooms.every((id) => ROOMS.includes(id)));
     assert.equal(d.challenges.length, 3);
-    if (d.twists.tool !== undefined) for (const { needs } of d.challenges) assert.ok(!needs || needs === 'fuses' || needs === TOOLS[d.twists.tool]);
+    if (d.twists.tool !== undefined) for (const { needs } of d.challenges) assert.ok(!needs || needs === TOOLS[d.twists.tool]);
     if (d.twists.dark) assert.ok(d.challenges.every((c) => c.id !== 'fuses'));
+    const things = d.rooms.flatMap((id) => itemsOf(PLANS[id]));
+    for (const { among, goal } of d.challenges) assert.ok(!among || things.filter(among).length >= goal);
   }
 });
 
-test('ranked is always the same three rooms; toys are earned', () => {
-  assert.deepEqual([ranked('a').rooms, ranked('a').seconds], [ROOMS, 60]);
-  assert.deepEqual([free('office', 0).tools.length, free('office', 60_000).tools.length, free('office', 160_000).tools.length, free('office', 0).rooms[0]], [6, 7, 8, 'office']);
+test('ranked is always the same three rooms and six tools; toys are earned', () => {
+  for (const seed of 'abcdefghijklmnopqrstuvwxyz') {
+    const { rooms, seconds, tools, challenges } = ranked(seed);
+    assert.deepEqual([rooms, seconds, tools, challenges.length], [['living', 'office', 'antiques'], 60, [0, 1, 2, 3, 4, 5], 3]);
+    assert.ok(challenges.every((c) => c.needs !== 'Golf club' && c.needs !== 'Bowling ball'));
+  }
+  assert.deepEqual([free('office', 0).tools.length, free('office', 60_000).tools.length, free('office', 160_000).tools.length, free('office', 0).rooms[0]], [9, 10, 11, 'office']);
+  assert.deepEqual([...marathon('a').rooms].sort(), [...ROOMS].sort());
+});
+
+test('surgical: tagged things pay, anything else costs its price and the chain', () => {
+  for (const room of ROOMS) {
+    const { marked } = mini('surgical', room, 'a'), { things } = PLANS[room];
+    assert.equal(new Set(marked).size, 10);
+    for (const i of marked!) assert.ok(!things[i].exit && !things.some((t) => t.in && t.in === things[i].name));
+  }
+  const t = new Tally([['vase', 'mug', 'tv']], [], false, [0]);
+  t.add([0, 'room', 0, '']);
+  const paid = t.add([100, 'crack', 0, 'Axe']) + t.add([200, 'wreck', 0, 'Axe']);
+  assert.equal(paid, t.score);
+  assert.ok(paid >= priceOf('vase'));
+  assert.equal(t.worth, priceOf('vase'));
+  const lost = t.add([300, 'crack', 1, 'Axe']) + t.add([400, 'wreck', 1, 'Axe']);
+  assert.deepEqual([lost, t.score, t.chain, t.worth], [-priceOf('mug'), paid - priceOf('mug'), 0, priceOf('vase')]);
+  assert.equal(t.add([500, 'wall', 0, '']) + t.add([600, 'event', 'blackout', '']), 0);
+  assert.equal(t.score, [...t.lines.values()].reduce((s, l) => s + l.total, 0));
 });

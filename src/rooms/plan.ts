@@ -3,7 +3,7 @@ export type Wall = 'n' | 's' | 'w' | 'e';
 export type Spot = [number, number, number];
 
 /** A strip of wall covering, from the one below up to `to`. */
-export type Band = { to: number; surface: string; color?: number; tile: number; kind: 'plaster' | 'wood'; tough: number; /** Lifts a dark picture. */ gain?: number };
+export type Band = { to: number; surface: string; color?: number; tile: number; kind: 'plaster' | 'wood' | 'ceramic'; tough: number; /** Lifts a dark picture. */ gain?: number };
 /** `at` is the middle of the opening along the wall: x for north and south, z for west and east. */
 export type Hole = { kind: 'door' | 'window'; wall: Wall; at: number; width: number; height: number; sill: number };
 
@@ -40,8 +40,8 @@ export type RoomPlan = {
   size: { width: number; depth: number; height: number };
   floor: { surface: string; tile: number; kind: 'wood' | 'fabric' | 'stone'; color?: number; gain?: number };
   walls: Band[];
-  /** `tiles` are loose panels of this size that can be knocked down. */
-  ceiling: { surface: string; tile: number; color?: number; tiles?: number; gain?: number };
+  /** `tiles` are loose panels of this size that can be knocked down; `glass` makes a roof of panes this size instead. */
+  ceiling: { surface: string; tile: number; color?: number; tiles?: number; glass?: number; gain?: number };
   trim: { surface?: string; color: number };
   holes: Hole[];
   rug?: { at: [number, number]; size: [number, number]; surface: string; tile: number; color?: number };
@@ -56,11 +56,29 @@ export type RoomPlan = {
   /** Ropes between the tops of named posts. */
   ropes?: [string, string][];
   things: Place[];
+  /** How much the room rings, 0.3 for plaster walls. */
+  echo?: number;
 };
+
+type Size = RoomPlan['size'];
+/** Finds a spot by a wall: `along` is x for north and south and z for west and east, `out` the distance from the wall. */
+export const by = ({ width, depth }: Size) => (wall: Wall, along: number, y = 0.002, out = 0.003): { at: Spot; turn: number } => ({
+  n: { at: [along, y, out - depth / 2] as Spot, turn: 0 }, s: { at: [along, y, depth / 2 - out] as Spot, turn: Math.PI },
+  w: { at: [out - width / 2, y, along] as Spot, turn: Math.PI / 2 }, e: { at: [width / 2 - out, y, along] as Spot, turn: -Math.PI / 2 },
+}[wall]);
+/** The way out, hung in its hole. */
+export const wayOut = (size: Size, { wall, at }: Hole, prop = 'door'): Place => ({ prop, ...by(size)(wall, at + (wall === 's' || wall === 'w' ? 0.44 : -0.44), 0.008, -0.005), hinge: -1.75, exit: true });
+export const door = (wall: Wall, at: number): Hole => ({ kind: 'door', wall, at, width: 0.94, height: 2.06, sill: 0 });
+export const fuseBox = (size: Size, wall: Wall, at: number): Place[] => [
+  { prop: 'fuse-box', name: 'fuse', ...by(size)(wall, at, 1.45, 0.002), fixed: 90 }, { prop: 'fuse-door', in: 'fuse', at: [-0.19, 0, 0.114], hinge: -1.9 },
+];
+/** Panes across and along in a glass roof. */
+export const roofOf = ({ size, ceiling: { glass } }: RoomPlan): [number, number] => (glass ? [Math.round(size.width / glass), Math.round(size.depth / glass)] : [0, 0]);
 
 /** Everything in a room that is on the bill, in the order the room is built. */
 export const itemsOf = (plan: RoomPlan): string[] => [
   ...plan.things.map((t) => t.prop),
   ...plan.sheets.map((s) => `sheet-${s.kind}`),
   ...plan.holes.filter((h) => h.kind === 'window').flatMap(() => ['window', 'window']),
+  ...Array<string>(roofOf(plan)[0] * roofOf(plan)[1]).fill('roof'),
 ];

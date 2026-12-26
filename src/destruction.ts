@@ -1,5 +1,5 @@
 import type { Collider, RigidBody } from '@dimforge/rapier3d-simd-compat';
-import { BatchedMesh, BufferAttribute, BufferGeometry, type Group, Material, Matrix4, Mesh, MeshStandardMaterial, type Object3D, Quaternion, Vector3 } from 'three';
+import { BatchedMesh, BufferAttribute, BufferGeometry, Group, InstancedMesh, Material, Matrix4, Mesh, MeshStandardMaterial, type Object3D, Quaternion, Vector3 } from 'three';
 import type { Model } from './assets.ts';
 import { KINDS } from './materials.ts';
 import { type Cut, type Physics, RAPIER, type Target } from './physics.ts';
@@ -7,6 +7,8 @@ import { type Cut, type Physics, RAPIER, type Target } from './physics.ts';
 export type PropData = { kind: string; liquid?: string[]; pieces?: { volume: number; hull: number[] }[]; bonds?: [number, number, number][] };
 type Bond = { a: number; b: number; area: number; middle: Vector3 };
 
+const GONE = new Matrix4().makeScale(0, 0, 0), spot = new Matrix4(), now = new Matrix4();
+const pose = (m: Matrix4) => { const at = new Vector3(), turn = new Quaternion(), scale = new Vector3(); m.decompose(at, turn, scale); return { at, turn, scale }; };
 const HIT_SHARE = 0.18; // part of the blow that goes into any one joint
 const LOOK_AHEAD = 0.25; // metres; stops thin fast pieces sinking into the floor
 
@@ -20,13 +22,15 @@ export class PropType {
   batches: { mesh: BatchedMesh; pieces: Map<number, number> }[] = [];
   liquid: boolean;
   id: string;
-  private model: Group;
+  /** The unbroken copies, drawn together part by part. */
+  private whole: { mesh: InstancedMesh; offset: Matrix4 }[] = [];
+  private lit: { mesh: Mesh; offset: Matrix4 }[] = [];
+  private made = 0;
   private dress: (m: MeshStandardMaterial) => MeshStandardMaterial;
 
   /** `copies` is how many of it the room holds. `dress` may swap a material, and `kind` what it is made of. */
   constructor(id: string, { model, cut, data }: Model, group: Object3D, copies: number, dress = (m: MeshStandardMaterial) => m, kind = data.kind) {
     this.id = id;
-    this.model = model;
     this.dress = dress;
     this.kind = kind;
     this.liquid = !!data.liquid?.length;
@@ -39,6 +43,19 @@ export class PropType {
       return c.divideScalar(hull.length / 3);
     });
     this.bonds = (data.bonds ?? []).map(([a, b, area]) => ({ a, b, area, middle: this.centres[a].clone().lerp(this.centres[b], 0.5) }));
+    model.updateMatrixWorld(true);
+    const root = model.matrixWorld.clone().invert();
+    model.traverse((o) => {
+      if (!(o instanceof Mesh)) return;
+      const material = dress(o.material as MeshStandardMaterial), offset = root.clone().multiply(o.matrixWorld);
+      // Each lamp gets its own light, so one can go out without the others.
+      if (material.userData.glow) { this.lit.push({ mesh: new Mesh(o.geometry, material), offset }); return; }
+      const mesh = new InstancedMesh(o.geometry, material, copies);
+      mesh.castShadow = mesh.receiveShadow = !material.transparent;
+      mesh.frustumCulled = false;
+      group.add(mesh);
+      this.whole.push({ mesh, offset });
+    });
     cut?.traverse((o) => { if (o instanceof Mesh) this.batches.push(this.batch(o, group, copies)); });
   }
 
@@ -87,16 +104,19 @@ export class PropType {
     return found;
   }
 
+  /** One more unbroken copy. `move` places it; without a matrix it vanishes. */
   intact() {
-    const copy = this.model.clone(), glows: MeshStandardMaterial[] = [];
-    copy.traverse((o) => {
-      if (!(o instanceof Mesh)) return;
-      o.material = this.dress(o.material as MeshStandardMaterial);
-      o.castShadow = o.receiveShadow = !(o.material as Material).transparent;
-      // Each lamp gets its own light, so one can go out without the others.
-      if ((o.material as Material).userData.glow) { o.material = (o.material as Material).clone(); glows.push(o.material as MeshStandardMaterial); }
-    });
-    return { copy, glows };
+    const copy = new Group(), glows: MeshStandardMaterial[] = [], slot = this.made++;
+    for (const { mesh, offset } of this.lit) {
+      const own = mesh.clone(), material = (mesh.material as MeshStandardMaterial).clone();
+      own.material = material;
+      own.applyMatrix4(offset);
+      own.castShadow = own.receiveShadow = !material.transparent;
+      glows.push(material);
+      copy.add(own);
+    }
+    const move = (matrix?: Matrix4) => { for (const { mesh, offset } of this.whole) { mesh.setMatrixAt(slot, matrix ? spot.multiplyMatrices(matrix, offset) : GONE); mesh.instanceMatrix.needsUpdate = true; } };
+    return { copy, glows, move };
   }
 }
 
@@ -116,8 +136,9 @@ export class Prop {
   body: RigidBody;
   /** Lit parts of the whole model. */
   glows: MeshStandardMaterial[];
-  /** The whole model, until it breaks. Clock hands and the like can be hung on it. */
+  /** Moves with the whole model until it breaks: its lit parts, clock hands and the like. */
   object: Group;
+  private move: (matrix?: Matrix4) => void;
   private group: Object3D;
   private slip?: number;
   private bounce?: number;
@@ -133,6 +154,7 @@ export class Prop {
   /** `fixed` things hang on the wall until something that strong (J) hits them. `slip` and `bounce` replace the material's own. */
   constructor(type: PropType, position: Vector3, rotation: Quaternion, physics: Physics, group: Object3D, { fixed = 0, slip, bounce }: { fixed?: number; slip?: number; bounce?: number } = {}) {
     this.fixed = fixed;
+    this.home = new Matrix4().compose(position, rotation, new Vector3(1, 1, 1));
     this.bounce = bounce;
     this.type = type;
     this.physics = physics;
@@ -146,7 +168,7 @@ export class Prop {
       mesh.setVisibleAt(id, false);
       return [{ mesh, id }];
     }));
-    ({ copy: this.object, glows: this.glows } = type.intact());
+    ({ copy: this.object, glows: this.glows, move: this.move } = type.intact());
     group.add(this.object);
     this.body = physics.world.createRigidBody((fixed ? RAPIER.RigidBodyDesc.fixed() : RAPIER.RigidBodyDesc.dynamic())
       .setTranslation(position.x, position.y, position.z).setRotation(rotation).setLinearDamping(0.05).setAngularDamping(0.3).setSoftCcdPrediction(LOOK_AHEAD));
@@ -154,6 +176,28 @@ export class Prop {
   }
 
   private fixed: number;
+  private home: Matrix4;
+
+  /** Returns a function that moves every part some share of the way back to where it was when the room was new. */
+  rewinder(): (share: number) => void {
+    const to = pose(this.home), parts = this.chunks.map((chunk) => {
+      const here = new Matrix4(), seen = chunk.pieces.map((i) => this.instances[i][0]).find((i) => i);
+      if (!this.broken) here.compose(this.object.position, this.object.quaternion, this.object.scale); else if (seen) seen.mesh.getMatrixAt(seen.id, here);
+      const lost = here.determinant() === 0, from = pose(lost ? this.home : here);
+      // Something lost through a window comes back out of nothing.
+      if (lost) from.scale.setScalar(0);
+      return { chunk, from, far: Math.min(1, from.at.distanceTo(to.at) / 3) };
+    });
+    const at = new Vector3(), turn = new Quaternion(), scale = new Vector3();
+    return (share) => {
+      for (const { chunk, from, far } of parts) {
+        // Whatever flew furthest sets off first, so everything arrives together.
+        const x = Math.max(0, Math.min(1, (share - (1 - far) * 0.35) / (0.65 + far * 0.35))), t = x * x * (3 - 2 * x);
+        at.lerpVectors(from.at, to.at, t).y += Math.sin(t * Math.PI) * far * 0.45;
+        this.place(chunk, now.compose(at, turn.slerpQuaternions(from.turn, to.turn, t), scale.lerpVectors(from.scale, to.scale, t)));
+      }
+    };
+  }
 
   /** Comes off the wall. */
   loosen() { if (this.body.isValid() && this.body.isFixed()) this.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true); }
@@ -199,13 +243,14 @@ export class Prop {
   }
 
   private place(chunk: Chunk, matrix: Matrix4) {
-    if (!this.broken) { matrix.decompose(this.object.position, this.object.quaternion, this.object.scale); return; }
+    if (!this.broken) { this.object.visible = matrix.determinant() !== 0; matrix.decompose(this.object.position, this.object.quaternion, this.object.scale); this.move(matrix); return; }
     for (const piece of chunk.pieces) for (const { mesh, id } of this.instances[piece]) mesh.setMatrixAt(id, matrix);
   }
 
   /** Weakens joints near the blow and lets go of whatever is no longer connected. Returns true if something broke. */
   hit(piece: number, point: Vector3, direction: Vector3, energy: number, cut?: Cut): boolean {
     const chunk = this.chunkOf[piece];
+    if (!chunk.body.isValid()) return false; // it has left the room
     energy *= this.physics.frail;
     if (energy > this.fixed) this.loosen();
     this.onHit(this, point, direction, energy);
@@ -284,6 +329,7 @@ export class Prop {
   private shatter() {
     this.broken = true;
     this.group.remove(this.object);
+    this.move();
     for (const { mesh } of this.type.batches) mesh.visible = true;
     const matrix = new Matrix4().compose(this.object.position, this.object.quaternion, this.object.scale);
     for (const list of this.instances) for (const { mesh, id } of list) { mesh.setMatrixAt(id, matrix); mesh.setVisibleAt(id, true); }

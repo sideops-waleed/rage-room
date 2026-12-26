@@ -299,7 +299,7 @@ export function cut(source: Triangle[], opts: CutOptions): { pieces: Piece[]; bo
         tris = slice(tris, scaled(n), dot(n, mid), j, opts);
         if (!tris.length) return;
       }
-      for (const chunk of chunks(tris)) {
+      for (const chunk of tris[0].group === undefined ? chunks(tris) : [tris]) {
         pieces.push({ tris: chunk, volume: Math.abs(volume(chunk.filter((t) => !opts.decals?.has(t.mat)))), hull: hullPoints(chunk) });
         home.push({ block: blockId, cell });
       }

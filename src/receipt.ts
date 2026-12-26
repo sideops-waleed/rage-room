@@ -1,14 +1,16 @@
-import type { Run } from './modes.ts';
+import { NAMES, type Run } from './modes.ts';
 import type { Tally } from './scoring.ts';
 import { labelOf } from './catalog.ts';
 
 const WIDTH = 400, PAD = 26, FONT = 'ui-monospace, Menlo, Consolas, monospace', MOST_LINES = 14;
-export const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
+export const money = (n: number) => `${n < 0 ? '-' : ''}$${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
+/** Milliseconds as minutes, seconds and tenths. */
+export const stopwatch = (ms: number) => `${Math.floor(ms / 60_000)}:${((Math.floor(ms / 100) % 600) / 10).toFixed(1).padStart(4, '0')}`;
 
-export type Facts = { run: Run; tally: Tally; rooms: string[]; seconds: number; hardest: number; peak: number; clock?: string; best: number; record: boolean };
+export type Facts = { run: Run; tally: Tally; rooms: string[]; seconds: number; hardest: number; peak: number; clock?: string; best: string; record: boolean; /** Speed Clear, once the room is done. */ cleared?: string };
 
 /** Draws the bill on thermal paper. It never carries the player's name or anything they typed. */
-export function drawReceipt({ run, tally, rooms, seconds, hardest, peak, clock, best, record }: Facts): HTMLCanvasElement {
+export function drawReceipt({ run, tally, rooms, seconds, hardest, peak, clock, best, record, cleared }: Facts): HTMLCanvasElement {
   const canvas = document.createElement('canvas'), c = canvas.getContext('2d')!, rows: ((y: number) => number)[] = [];
   const ink = '#2a2723', inside = WIDTH - PAD * 2;
   const text = (s: string, size = 15, weight = 400, align: 'left' | 'center' = 'left') => rows.push((y) => { c.font = `${weight} ${size}px ${FONT}`; c.textAlign = align; c.fillText(s, align === 'center' ? WIDTH / 2 : PAD, y + size); return size * 1.45; });
@@ -19,7 +21,7 @@ export function drawReceipt({ run, tally, rooms, seconds, hardest, peak, clock, 
     c.textAlign = 'left';
     const room = inside - c.measureText(right).width - 10;
     let s = left;
-    while (c.measureText(s).width > room) s = `${s.slice(0, -2).trimEnd()}…`;
+    while (s.length > 1 && c.measureText(s).width > room) s = `${s.slice(0, -2).trimEnd()}…`;
     c.fillText(s, PAD, y + size);
     return size * 1.45;
   });
@@ -32,9 +34,9 @@ export function drawReceipt({ run, tally, rooms, seconds, hardest, peak, clock, 
   gap(6);
   text(`${now.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}  ${now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`, 14, 400, 'center');
   rule();
-  pair('SERVICE', { ranked: 'RANKED SPRINT', daily: 'DAILY DEMOLITION', free: 'FREE RAGE' }[run.mode]);
+  pair('SERVICE', NAMES[run.mode].toUpperCase());
   for (const m of run.modifiers) pair(`  ${m.name}`, m.text, 13);
-  pair('LOCATION', rooms.join(', '), 13);
+  (rooms.length > 3 ? [`${rooms.length} rooms`] : rooms).forEach((name, i) => pair(i ? '' : 'LOCATION', name, 13));
   pair('TIME ON SITE', `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`);
   rule();
   const lines = [...tally.lines].sort((a, b) => b[1].total - a[1].total), shown = lines.slice(0, MOST_LINES), rest = lines.slice(MOST_LINES);
@@ -44,13 +46,14 @@ export function drawReceipt({ run, tally, rooms, seconds, hardest, peak, clock, 
   rule();
   pair('TOTAL', money(tally.score), 27, 800);
   rule();
+  if (cleared) pair('CLEARED IN', cleared, 15, 700);
   if (tally.best) pair('PRICIEST WRECK', labelOf(tally.best.id), 13);
   pair('LONGEST COMBO', `${tally.longest} hits`, 13);
   pair('HARDEST HIT', `${Math.round(hardest)} J`, 13);
   pair('PEAK ENERGY', `${Math.round(peak * 100)}%`, 13);
   if (tally.challenges.length) pair('CHALLENGES', `${tally.challenges.filter((x) => x.done).length} of ${tally.challenges.length}`, 13);
   if (clock) pair('CLOCK STOPPED AT', clock, 13);
-  if (run.mode !== 'free') { gap(8); text(record ? '*** NEW PERSONAL BEST ***' : `PERSONAL BEST ${money(best)}`, 15, 700, 'center'); }
+  if (best) { gap(8); text(record ? '*** NEW PERSONAL BEST ***' : `PERSONAL BEST ${best}`, 15, 700, 'center'); }
   gap(14);
   rows.push((y) => {
     // Bars from the total, so every bill looks different.
@@ -84,10 +87,10 @@ export function drawReceipt({ run, tally, rooms, seconds, hardest, peak, clock, 
 }
 
 /** Saves the picture, or opens the phone's own share sheet. */
-export async function exportReceipt(canvas: HTMLCanvasElement, share: boolean) {
+export async function exportPicture(canvas: HTMLCanvasElement, share: boolean, name = 'rage-room-receipt.png') {
   const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/png'));
   if (!blob) return;
-  const file = new File([blob], 'rage-room-receipt.png', { type: 'image/png' });
+  const file = new File([blob], name, { type: 'image/png' });
   if (share && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }).catch(() => {}); return; }
   const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: file.name });
   link.click();

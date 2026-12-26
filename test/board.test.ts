@@ -61,7 +61,7 @@ test('two players get the same total as the game, their own rank, and nobody els
   assert.deepEqual([a.score, a.rank, a.total], [worth(ranked(a.seed), play(5)), 1, 1]);
   assert.deepEqual([b.score, b.rank, b.total], [worth(ranked(b.seed), play(12)), 1, 2]);
   const mine = await post('me', { key: player(1) });
-  assert.deepEqual(mine['sprint-1'], { best: a.score, rank: 2, total: 2 });
+  assert.deepEqual(mine['sprint-2'], { best: a.score, rank: 2, total: 2 });
   assert.equal(mine['daily-2026-12-25'], null);
   assert.doesNotMatch(said.join(), /Ann|Bob/);
   assert.ok(!JSON.stringify(mine).includes(String(b.score)));
@@ -89,7 +89,7 @@ test('impossible runs are refused', async () => {
     ['a fourth room', [...play(), [180_000, 'room', 3, '']]],
     ['no room at all', [[500, 'crack', 1, 'Axe']]],
     ['time running backwards', [[0, 'room', 0, ''], [900, 'crack', 1, 'Axe'], [500, 'crack', 2, 'Axe']]],
-    ['everything at once', [[0, 'room', 0, ''], ...Array.from({ length: 90 }, (_, i) => [500, 'crack', i, 'Axe'])]],
+    ['everything at once', [[0, 'room', 0, ''], ...Array.from({ length: 260 }, (_, i) => [500, 'crack', i, 'Axe'])]],
     ['a tool that is not in the run', [[0, 'room', 0, ''], [500, 'crack', 1, 'Cannon']]],
     ['an event from the language itself', [[0, 'room', 0, ''], [500, 'event', 'constructor', '']]],
     ['nothing broken', [[0, 'room', 0, '']]], ['not a list', { length: 3 }], ['holes', [null]], ['text for time', [['0', 'room', 0, '']]], ['too many entries', Array(3001).fill([0, 'wall', 0, ''])],
@@ -102,7 +102,7 @@ test('tickets cannot be forged, borrowed, moved to another board or kept forever
   const { ticket } = await post('start', { key: player(1), mode: 'ranked' }), send = (t: string, key = player(1)) => post('finish', { key, name: 'Ann', ticket: t, log: play() });
   now += 200_000;
   assert.equal((await send(ticket, player(2))).status, 400);
-  assert.equal((await send(ticket.replace('sprint-1', 'daily-2026-12-25'))).status, 400);
+  assert.equal((await send(ticket.replace('sprint-2', 'daily-2026-12-25'))).status, 400);
   assert.equal((await send(ticket.replace(/.$/, (c: string) => (c === '0' ? '1' : '0')))).status, 400);
   assert.equal((await send('nonsense')).status, 400);
   now += 3 * 86_400_000;
@@ -128,16 +128,16 @@ test('deleting removes the name and scores and closes the gap in the ranks', asy
   await go(player(1), play(4));
   await go(player(2), play(12), { name: 'Bob' });
   await post('forget', { key: player(2) });
-  assert.deepEqual((await post('me', { key: player(1) }))['sprint-1'].rank, 1);
-  assert.deepEqual((await post('me', { key: player(1) }))['sprint-1'].total, 1);
+  assert.deepEqual((await post('me', { key: player(1) }))['sprint-2'].rank, 1);
+  assert.deepEqual((await post('me', { key: player(1) }))['sprint-2'].total, 1);
   assert.deepEqual(sql.prepare('SELECT name FROM players').all().map((r) => r.name), ['Ann']);
 });
 
 test('ranks from the bands match a plain count, ties included', async () => {
   const add = sql.prepare('INSERT INTO scores VALUES (?, ?, ?, 0) ON CONFLICT DO UPDATE SET score = excluded.score');
-  for (let i = 0; i < 4000; i++) add.run(`p${i % 1500}`, 'sprint-1', (i * 7919) % 90_000 - ((i * 7919) % 90_000) % 25);
+  for (let i = 0; i < 4000; i++) add.run(`p${i % 1500}`, 'sprint-2', (i * 7919) % 90_000 - ((i * 7919) % 90_000) % 25);
   for (const n of [1, 5, 9, 14]) {
-    const { best, rank, total } = await go(player(n), play(n)), above = sql.prepare("SELECT count(*) AS n FROM scores WHERE board = 'sprint-1' AND score > ?").get(best)!.n;
+    const { best, rank, total } = await go(player(n), play(n)), above = sql.prepare("SELECT count(*) AS n FROM scores WHERE board = 'sprint-2' AND score > ?").get(best)!.n;
     assert.deepEqual([rank, total], [Number(above) + 1, sql.prepare('SELECT count(*) AS n FROM scores').get()!.n]);
   }
 });
@@ -167,7 +167,7 @@ test('a save code moves the player to another device', async () => {
   const { best } = await api.finish(pass.ticket, play()) as { best: number };
   save({ key: '', lifetime: 0 });
   assert.deepEqual([api.restore('RAGE-short-1'), api.restore(` ${code}\n`)], [false, true]);
-  assert.deepEqual([(await api.mine())!['sprint-1'], saved.lifetime], [{ best, rank: 1, total: 1 }, 123_456]);
+  assert.deepEqual([(await api.mine())!['sprint-2'], saved.lifetime], [{ best, rank: 1, total: 1 }, 123_456]);
   await api.forget();
   assert.deepEqual([saved.key, saved.name, sql.prepare('SELECT count(*) AS n FROM players').get()!.n], ['', '', 0]);
 });

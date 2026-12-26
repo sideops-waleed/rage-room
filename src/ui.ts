@@ -26,6 +26,7 @@ export class Hud {
   }
 
   goals(tally: Tally) {
+    this.shown.delete('goals');
     $('goals').replaceChildren(...tally.challenges.map(({ rule, have, done }) => {
       const li = document.createElement('li');
       li.textContent = rule.goal > 1 && !done ? `${rule.text} (${Math.min(have, rule.goal)}/${rule.goal})` : rule.text;
@@ -34,11 +35,18 @@ export class Hud {
     }));
   }
 
-  update(tally: Tally, clock: number, left: number) {
+  /** The one thing to do in a mini-challenge. */
+  task(text: string) {
+    if (this.shown.get('goals') === text) return;
+    this.shown.set('goals', text);
+    $('goals').replaceChildren(Object.assign(document.createElement('li'), { textContent: text }));
+  }
+
+  update(tally: Tally, clock: number, timer: string, late: boolean) {
     this.set('money', money(tally.score));
     this.set('combo', tally.multiplier > 1 ? `x${tally.multiplier.toFixed(1)}` : '');
-    this.set('timer', Number.isFinite(left) ? String(Math.max(0, Math.ceil(left))) : '');
-    $('timer').classList.toggle('late', left <= 10);
+    this.set('timer', timer);
+    $('timer').classList.toggle('late', late);
     const raging = tally.raging(clock), full = raging ? (tally.rageUntil - clock) / 5000 : tally.meter;
     $('meter').style.transform = `scaleX(${full.toFixed(3)})`;
     $('rage').classList.toggle('ready', !raging && full >= 1);
@@ -59,8 +67,9 @@ export class Hud {
   /** A sum that floats up from the thing that earned it. */
   pop(amount: number, label: string, at?: Vector3) {
     const p = this.pops[this.next = (this.next + 1) % POPS];
-    p.el.textContent = `+${money(amount)}${label ? ` ${label}` : ''}`;
-    p.el.style.fontSize = `${Math.min(30, 15 + Math.sqrt(amount) * 0.28)}px`;
+    p.el.classList.toggle('loss', amount < 0);
+    p.el.textContent = `${amount > 0 ? '+' : ''}${money(amount)}${label ? ` ${label}` : ''}`;
+    p.el.style.fontSize = `${Math.min(30, 15 + Math.sqrt(Math.abs(amount)) * 0.28)}px`;
     p.at = at?.clone();
     p.age = 0;
   }

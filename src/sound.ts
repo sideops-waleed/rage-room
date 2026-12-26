@@ -28,6 +28,7 @@ export class Sound {
   ears = new Vector3();
   private bank = new Map<string, AudioBuffer[]>();
   private playing = 0;
+  private wet = this.context.createGain();
   private static: AudioBuffer;
 
   constructor() {
@@ -37,7 +38,7 @@ export class Sound {
     limiter.attack.value = 0.002;
     this.master.connect(limiter).connect(this.context.destination);
     // A hard, bare room: a few early echoes and a short tail.
-    const rate = this.context.sampleRate, echo = this.context.createBuffer(2, rate * 0.7, rate), wet = this.context.createGain(), room = this.context.createConvolver();
+    const rate = this.context.sampleRate, echo = this.context.createBuffer(2, rate * 0.7, rate), { wet } = this, room = this.context.createConvolver();
     for (let c = 0; c < 2; c++) {
       const out = echo.getChannelData(c);
       let soft = 0;
@@ -45,7 +46,6 @@ export class Sound {
       for (const t of [0.009, 0.014, 0.021, 0.027]) out[Math.floor((t + c * 0.0017) * rate)] += 0.8 - t * 12;
     }
     room.buffer = echo;
-    wet.gain.value = 0.3;
     this.master.connect(room).connect(wet).connect(limiter);
     this.static = this.context.createBuffer(1, rate, rate);
     this.static.getChannelData(0).forEach((_, i, a) => { a[i] = Math.random() * 2 - 1; });
@@ -94,6 +94,9 @@ export class Sound {
     for (let i = 0; i < out.length; i++) out[i] *= 0.9 / (peak || 1);
     return buffer;
   }
+
+  /** How much the walls throw back: tiles ring, carpet does not. */
+  echo(amount: number) { this.wet.gain.value = amount; }
 
   listen(camera: PerspectiveCamera) {
     this.ears.copy(camera.position);
@@ -167,17 +170,42 @@ export class Sound {
     tone.stop(now + 0.25);
   }
 
-  private note(kind: OscillatorType, from: number, to: number, level: number, start: number, seconds: number) {
+  private note(kind: OscillatorType, from: number, to: number, level: number, start: number, seconds: number, out: AudioNode = this.master) {
     const { context } = this, at = context.currentTime + start, tone = context.createOscillator(), gain = context.createGain();
     tone.type = kind;
     tone.frequency.setValueAtTime(from, at);
     tone.frequency.exponentialRampToValueAtTime(to, at + seconds);
     gain.gain.setValueAtTime(level, at);
     gain.gain.exponentialRampToValueAtTime(0.0001, at + seconds);
-    tone.connect(gain).connect(this.master);
+    tone.connect(gain).connect(out);
     tone.start(at);
     tone.stop(at + seconds);
   }
+  private from(at: Vector3, near = 1.8) {
+    const panner = new PannerNode(this.context, { panningModel: 'equalpower', refDistance: near, positionX: at.x, positionY: at.y, positionZ: at.z });
+    panner.connect(this.master);
+    return panner;
+  }
+  /** Strings struck by accident: each a little out of tune, sagging as it dies. */
+  strings(at: Vector3, lowest: number, count: number, seconds: number, level: number) {
+    const place = this.from(at);
+    for (let i = 0; i < count; i++) {
+      const f = lowest * 2 ** ([0, 5, 10, 15, 19, 24, 27, 31][i % 8] / 12) * (0.955 + Math.random() * 0.09) * this.slow ** 0.6;
+      this.note('sawtooth', f * 1.03, f * 0.97, level * 0.5, i * 0.013, seconds * (0.5 + Math.random() * 0.5), place);
+      this.note('triangle', f * 2.01, f * 1.96, level, i * 0.013, seconds * 0.6, place);
+    }
+  }
+  /** An amplifier picking up itself: a rising squeal over a crackle. */
+  howl(at: Vector3) {
+    const place = this.from(at, 2.4);
+    for (const [f, start] of [[620, 0], [1240, 0.12], [1870, 0.3]] as const) this.note('sawtooth', f * (0.9 + Math.random() * 0.2), f * 1.5, 0.11, start, 1.7, place);
+    for (let i = 0; i < 7; i++) setTimeout(() => this.play('spark-break', at, 0.35), i * 140 + Math.random() * 90);
+  }
+  /** A till that has lost its mind. */
+  beeps(at: Vector3, count: number) { const place = this.from(at, 2.4); for (let i = 0; i < count; i++) this.note('square', i % 5 === 4 ? 2100 : 1650, 1640, 0.12, i * 0.075, 0.055, place); }
+  /** Thin metal left to ring. */
+  crash(at: Vector3, level: number) { this.air(at, 1.5, 9500, 6200, level); this.play('metal', at, level * 1.6, 2.2); }
+
   /** Clock, printer and buttons. */
   tick(strong = false) { this.note('square', strong ? 1500 : 1050, strong ? 1200 : 900, 0.07, 0, 0.03); }
   bell() { for (const t of [0, 0.16, 0.32]) this.note('triangle', 1180, 1170, 0.3, t, 0.5); }

@@ -1,4 +1,4 @@
-import { CanvasTexture, SRGBColorSpace } from 'three';
+import { CanvasTexture, RepeatWrapping, SRGBColorSpace } from 'three';
 
 type Draw = (c: CanvasRenderingContext2D, w: number, h: number) => void;
 
@@ -121,6 +121,26 @@ export const sign = (text: string, ink: string, back: string) => picture(256, 96
 });
 
 /** A framed print: overlapping shapes in a few warm colours. */
+/** A price tag on a string. */
+export const tagPicture = () => picture(96, 128, true, (c) => {
+  c.fillStyle = '#e8201a';
+  c.strokeStyle = '#fff';
+  c.lineWidth = 6;
+  c.beginPath();
+  c.moveTo(48, 8); c.lineTo(88, 44); c.lineTo(88, 120); c.lineTo(8, 120); c.lineTo(8, 44);
+  c.closePath();
+  c.fill();
+  c.stroke();
+  c.fillStyle = '#fff';
+  c.beginPath();
+  c.arc(48, 34, 8, 0, 7);
+  c.fill();
+  c.lineWidth = 11;
+  c.lineCap = 'round';
+  c.beginPath();
+  c.moveTo(29, 62); c.lineTo(67, 102); c.moveTo(67, 62); c.lineTo(29, 102);
+  c.stroke();
+});
 export const print = () => picture(384, 512, false, (c, w, h) => {
   c.fillStyle = '#e9dfca'; c.fillRect(0, 0, w, h);
   c.globalCompositeOperation = 'multiply';
@@ -132,4 +152,42 @@ export const print = () => picture(384, 512, false, (c, w, h) => {
     if (Math.random() < 0.6) c.arc(x, y, r, 0, Math.random() < 0.5 ? 7 : Math.PI); else c.rect(x - r / 2, y - r, r, r * 2);
     c.fill();
   }
+});
+
+/** Surfaces drawn here instead of photographed: colour, bumps and shine for one repeat. */
+export function tiling(id: string) {
+  const size = 512, [cols, rows] = { checker: [2, 2], subway: [2, 4], slab: [1, 1], concrete: [1, 1] }[id]!, w = size / cols, h = size / rows, gap = id === 'subway' ? 7 : id === 'concrete' ? 0 : 4;
+  const canvas = () => { const el = document.createElement('canvas'); el.width = el.height = size; return el.getContext('2d')!; }, [colour, bumps, shine] = [canvas(), canvas(), canvas()];
+  let a = 7;
+  const random = () => { a = (a * 16807) % 2147483647; return a / 2147483647; };
+  colour.fillStyle = id === 'subway' ? '#b9b3a8' : '#8f8c86'; colour.fillRect(0, 0, size, size);
+  bumps.fillStyle = '#8080ff'; bumps.fillRect(0, 0, size, size);
+  shine.fillStyle = '#ffe600'; shine.fillRect(0, 0, size, size); // red: open to light, green: rough, blue: metal
+  for (let row = 0; row < rows; row++) for (let k = -1; k < cols; k++) {
+    const shift = id === 'subway' && row % 2 ? w / 2 : 0, x = k * w + shift + gap / 2, y = row * h + gap / 2, [tw, th] = [w - gap, h - gap], tone = 1 - random() * 0.05;
+    const base = id === 'checker' ? ((k + row) & 1 ? [28, 28, 30] : [236, 232, 222]) : id === 'subway' ? [240, 238, 230] : id === 'slab' ? [214, 217, 220] : [150, 147, 141];
+    colour.fillStyle = `rgb(${base.map((c) => Math.round(c * tone)).join(',')})`; colour.fillRect(x, y, tw, th);
+    shine.fillStyle = id === 'concrete' ? '#ffbe00' : id === 'slab' ? '#ff6e00' : '#ff3200'; shine.fillRect(x, y, tw, th);
+    if (!gap) continue;
+    for (const [side, bx, by, bw, bh] of [['#5080e0', x, y, 5, th], ['#b080e0', x + tw - 5, y, 5, th], ['#80b0e0', x, y, tw, 5], ['#8050e0', x, y + th - 5, tw, 5]] as const) { bumps.fillStyle = side; bumps.fillRect(bx, by, bw, bh); }
+  }
+  // Wear: soft blotches everywhere, and specks and hairline cracks in concrete.
+  for (let i = 0; i < (id === 'concrete' ? 260 : 50); i++) { colour.fillStyle = `rgba(${random() < 0.5 ? '255,255,255' : '30,24,16'},${id === 'concrete' ? 0.05 : 0.02})`; colour.beginPath(); colour.ellipse(random() * size, random() * size, 12 + random() * 60, 8 + random() * 34, random() * 3, 0, 7); colour.fill(); }
+  if (id === 'concrete') {
+    for (let i = 0; i < 2600; i++) { const [x, y] = [random() * size, random() * size]; colour.fillStyle = `rgba(20,18,16,${random() * 0.25})`; colour.fillRect(x, y, 1.5, 1.5); bumps.fillStyle = `rgb(${110 + random() * 36},${110 + random() * 36},250)`; bumps.fillRect(x, y, 2, 2); }
+    colour.strokeStyle = 'rgba(30,26,22,.5)';
+    for (let i = 0; i < 3; i++) { let [x, y] = [random() * size, random() * size]; colour.beginPath(); colour.moveTo(x, y); for (let k = 0; k < 9; k++) colour.lineTo(x += random() * 40 - 12, y += random() * 40 - 16); colour.stroke(); }
+  }
+  const [map, normalMap, arm] = [colour, bumps, shine].map((c) => { const t = new CanvasTexture(c.canvas); t.wrapS = t.wrapT = RepeatWrapping; t.anisotropy = 8; return t; });
+  map.colorSpace = SRGBColorSpace;
+  return { map, normalMap, roughnessMap: arm, aoMap: arm };
+}
+
+/** A clear night above a glass roof. */
+export const stars = () => picture(1024, 1024, true, (c, w, h) => {
+  const sky = c.createRadialGradient(w * 0.7, h * 0.3, 20, w / 2, h / 2, w * 0.8);
+  sky.addColorStop(0, '#2c3f66'); sky.addColorStop(1, '#070b18');
+  c.fillStyle = sky; c.fillRect(0, 0, w, h);
+  for (let i = 0; i < 700; i++) { c.fillStyle = `rgba(255,255,${200 + Math.random() * 55},${Math.random() ** 2})`; const s = 1 + Math.random() ** 6 * 4; c.fillRect(Math.random() * w, Math.random() * h, s, s); }
+  c.fillStyle = '#f6f2e2'; c.beginPath(); c.arc(w * 0.7, h * 0.3, 44, 0, 7); c.fill();
 });

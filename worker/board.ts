@@ -9,7 +9,7 @@ export type Standing = { best: number; rank: number; total: number };
 const BAND = 500; // matches the triggers in schema.sql
 const LATEST = 3 * 86_400_000; // a run can still be sent this long after it started
 const LONGEST = 100_000; // characters in a request; a real run is about 6,000
-const BURST = 80; // breaks in one second; robots reach 7
+const BURST = 250; // breaks in one second; a porcelain shop falling over reaches about 75
 const PAGES = /^(https:\/\/sideops-waleed\.github\.io|http:\/\/(localhost|127\.0\.0\.1|10\.[\d.]+|192\.168\.[\d.]+|172\.(1[6-9]|2\d|3[01])\.[\d.]+)(:\d+)?)$/;
 
 class Refused extends Error { status: number; constructor(status: number, message: string) { super(message); this.status = status; } }

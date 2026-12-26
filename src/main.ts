@@ -6,13 +6,14 @@ import { Effects } from './effects.ts';
 import { Game } from './game.ts';
 import { Lights, preload } from './level.ts';
 import { Marks } from './marks.ts';
-import { daily, free, type Run, ranked, ROOMS, TOYS } from './modes.ts';
+import { daily, free, marathon, mini, MINIS, type Run, ranked, ROOMS, UNLOCKS } from './modes.ts';
 import { loadPhysics, Physics } from './physics.ts';
 import { Player } from './player.ts';
-import { money } from './receipt.ts';
+import { money, stopwatch } from './receipt.ts';
 import { View } from './render.ts';
 import { save, saved } from './save.ts';
 import { PLANS } from './rooms/index.ts';
+import { wardrobe } from './skins.ts';
 import { Sound } from './sound.ts';
 import { Hands, type Tool } from './tools.ts';
 import { touchControls } from './touch.ts';
@@ -28,7 +29,7 @@ function grip({ model }: { model: Group }, height: number, turn = 0) {
 }
 
 async function makeKit(): Promise<Tool[]> {
-  const [bat, crowbar, sledge, axe, katana, mallet, cannon] = await Promise.all(['bat', 'crowbar', 'sledgehammer', 'axe', 'katana', 'mallet', 'launcher'].map((n) => loadModel(n)));
+  const [bat, crowbar, sledge, axe, katana, club, chair, ball, mallet, cannon] = await Promise.all(['bat', 'crowbar', 'sledgehammer', 'axe', 'katana', 'golf-club', 'folding-chair', 'bowling-ball', 'mallet', 'launcher'].map((n) => loadModel(n)));
   // Its bright yellow handle would glow this close to a lamp.
   sledge.model.traverse((o) => { if (o instanceof Mesh) o.material.color.setScalar(0.62); });
   return [
@@ -38,6 +39,9 @@ async function makeKit(): Promise<Tool[]> {
     { name: 'Sledgehammer', model: grip(sledge, -0.4), mass: 5, speed: 13, time: 0.42, length: 0.61, half: 0.02, size: 0.065, left: 0.24, smear: 0x9a968f },
     { name: 'Axe', model: grip(axe, -0.05, Math.PI / 2), mass: 2.4, speed: 16, time: 0.33, length: 0.39, half: 0.04, size: 0.03, left: 0.12, blade: true, bonus: { wood: 2 }, smear: 0xa39a90 },
     { name: 'Katana', model: grip(katana, -0.075, Math.PI), mass: 1.2, speed: 25, time: 0.21, length: 0.5, half: 0.24, size: 0.012, left: 0.13, blade: true, smear: 0xdfe6ee },
+    { name: 'Golf club', model: grip(club, 0.2), mass: 0.42, speed: 37, time: 0.25, length: 0.78, half: 0.03, size: 0.045, left: 0.1, launch: 2.6, bonus: { glass: 1.4, ceramic: 1.4 }, smear: 0xcfd6dd },
+    { name: 'Folding chair', model: grip(chair, 0.1, Math.PI / 2), mass: 4.4, speed: 11.5, time: 0.4, length: 0.52, half: 0.26, size: 0.17, left: -0.24, smear: 0x7d858d },
+    { name: 'Bowling ball', model: grip({ model: ball.model.clone() }, 0), mass: 6, speed: 0, time: 0.42, length: 0, half: 0, size: 0.1, roll: true, smear: 0 },
     { name: 'Giant mallet', model: grip(mallet, 0.3), mass: 11, speed: 12, time: 0.5, length: 0.65, half: 0.02, size: 0.155, left: 0.24, smear: 0xb5643c },
     { name: 'Bowling cannon', model: grip(cannon, 0), mass: 7, speed: 0, time: 0.4, length: 0.4, half: 0, size: 0.1, left: -0.26, shot: true, smear: 0 },
   ];
@@ -59,16 +63,18 @@ async function main() {
   const [kit, limbs, leather, denim, marks] = await Promise.all([tools, loadModel('hands'), loadSurface('brown_leather'), loadSurface('denim_fabric'), Marks.load(scene, physics)]);
   const effects = new Effects(scene, physics, marks, touch ? 0.45 : 1);
   effects.onArc = (at) => sound.play('spark-break', at, 0.5);
-  const lights = new Lights(scene, touch ? 3 : 4, touch ? 1024 : 2048), player = new Player(physics);
+  const lights = new Lights(scene, touch ? 3 : 5, touch ? 1024 : 2048), player = new Player(physics);
   const limb = (name: string, look: Awaited<ReturnType<typeof loadSurface>>, color: number) => {
     const mesh = limbs.model.getObjectByName(name) as Mesh;
     mesh.material = new MeshStandardMaterial({ ...look, color, envMapIntensity: 1.9 });
     return mesh;
   };
   const hands = new Hands(kit[1], { glove: limb('glove', leather, 0xe0cdb8), fist: limb('fist', leather, 0xe0cdb8), sleeve: limb('sleeve', denim, 0x767d8e), boot: limb('boot', leather, 0x6b5a50) }, physics, player, camera);
-  const game = new Game({ view, physics, effects, marks, sound, music, lights, player, hands, kit });
+  const wear = wardrobe(kit), game = new Game({ view, physics, effects, marks, sound, music, lights, player, hands, kit, wear });
+  wear();
 
-  hands.onStrike = ({ point, direction, energy, target, broke: smashed, stopped, tool }) => {
+  hands.onStrike = ({ point, direction, energy, target, broke: smashed, stopped, tool, critical }) => {
+    if (critical) { sound.slam(); effects.burst(target?.kind ?? 'dust', point, direction.clone().negate(), 1.4); }
     const { floor } = physics.room!, onFloor = point.y < 0.05, kind = target?.kind ?? (onFloor ? floor : 'plaster');
     if (!smashed) {
       sound.play(kind, point, Math.min(1, 0.25 + energy / 300));
@@ -81,12 +87,14 @@ async function main() {
       else if (!onFloor || floor === 'stone') marks.add(energy > 150 && !tool.blade ? 'crater' : 'crack', point, 0.28 + energy / 700);
     }
     if (energy > 60) sound.thump(point, energy / 380);
+    if (tool.launch && target) sound.play('metal', point, 0.6, 2.3);
+    if (tool.name === 'Folding chair') sound.play('metal', point, 0.55, 0.75);
     const local = direction.clone().transformDirection(camera.matrixWorldInverse), force = Math.min(1, energy / 420) * (stopped ? 1.3 : 0.6);
     effects.jolt(local.x, local.y, force * 2.2);
     game.feel(energy, point);
     game.struck(energy, 0.012 + Math.min(1, energy / 400) * 0.033 * (stopped || smashed ? 1 : 0.4));
   };
-  hands.onShoot = (from, along) => { game.level.fire(from, along); effects.jolt(0, 1, 2.4); game.struck(0, 0); };
+  hands.onShoot = (from, along, speed, tool) => { game.level.fire(from, along, speed, tool.name); if (tool.shot) effects.jolt(0, 1, 2.4); game.struck(0, 0); };
   physics.onImpact = ({ point, energy, kinds }) => {
     for (const kind of kinds) {
       sound.play(kind, point, Math.min(0.7, Math.sqrt(energy) * 0.16), 1.25 - Math.min(0.4, energy / 40));
@@ -120,7 +128,7 @@ async function main() {
     loose = true;
   };
   const nextTool = () => game.choose(game.tools[(game.tools.indexOf(hands.tool) + 1) % game.tools.length]);
-  if (touch) touchControls(player, hands, { nextTool, rage: () => game.rage(), pause: () => game.pause(true) });
+  if (touch) touchControls(player, hands, { nextTool, rage: () => game.rage(), pause: () => game.pause(true), power: (id) => game.power(id) });
 
   const keys = new Set<string>(), { intent } = player;
   const readKeys = () => {
@@ -133,6 +141,7 @@ async function main() {
   };
   const playing = () => game.active && !game.paused;
   addEventListener('keydown', (e) => {
+    if (game.photo) { keys.add(e.code); readKeys(); if (e.code === 'Escape' || e.code === 'KeyP') $('leave').click(); return; }
     if (!playing()) return;
     if (e.code === 'Escape' && loose) game.pause(true);
     keys.add(e.code);
@@ -141,8 +150,10 @@ async function main() {
       if (e.code === 'KeyF') hands.kick();
       if (e.code === 'KeyE') hands.grab();
       if (e.code === 'KeyR') game.rage();
-      if (e.code === 'KeyG') game.toggleMoon();
-      game.choose(kit[Number(e.key) - 1]);
+      const power = UNLOCKS.find((u) => u.key && e.code === `Key${u.key}`);
+      if (power) game.power(power.id);
+      if (game.photo) document.exitPointerLock?.();
+      game.choose(kit['1234567890-'.indexOf(e.key)]);
     }
     readKeys();
   });
@@ -161,6 +172,19 @@ async function main() {
   addEventListener('mousedown', (e) => { if (!locked() || !playing()) return; if (e.button === 0) hands.press(); if (e.button === 2) hands.grab(); });
   addEventListener('mouseup', (e) => { if (e.button === 0 && locked()) hands.release(); });
   addEventListener('wheel', (e) => { if (locked() && playing() && Math.abs(e.deltaY) > 4) nextTool(); }, { passive: true });
+  // In Photo Mode a drag turns the camera; the wheel or two fingers bring it closer.
+  const fingers = new Map<number, { x: number; y: number }>(), spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  canvas.addEventListener('pointerdown', (e) => { if (game.photo) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+  addEventListener('pointermove', (e) => {
+    const from = fingers.get(e.pointerId);
+    if (!game.photo || !from) return;
+    const wide = fingers.size === 2 ? spread() : 0;
+    if (fingers.size === 1) game.photo.turn((e.clientX - from.x) * 0.006, (e.clientY - from.y) * 0.006);
+    Object.assign(from, { x: e.clientX, y: e.clientY });
+    if (wide) game.photo.zoom(wide / Math.max(1, spread()));
+  });
+  for (const end of ['pointerup', 'pointercancel'] as const) addEventListener(end, (e) => fingers.delete(e.pointerId));
+  addEventListener('wheel', (e) => game.photo?.zoom(Math.exp(e.deltaY * 0.001)), { passive: true });
   addEventListener('contextmenu', (e) => e.preventDefault());
   document.addEventListener('pointerlockchange', () => { if (!touch && !locked()) game.pause(true); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { game.pause(true); music.sleep(); } else music.wake(); });
@@ -178,13 +202,27 @@ async function main() {
     save({ best: { ...saved.best, ...Object.fromEntries(Object.entries(ranks).filter(([board, s]) => s && s.best > (saved.best[board] ?? 0)).map(([board, s]) => [board, s!.best])) } });
     showMenu();
   };
+  const where = $<HTMLSelectElement>('where');
+  where.replaceChildren(...ROOMS.map((id) => new Option(PLANS[id].label, id)));
   const showMenu = () => {
-    const today = daily(), best = (board: string) => (saved.best[board] ? ` Your best: ${money(saved.best[board])}${ranks[board] ? `, ${place(ranks[board])}` : ''}.` : '');
-    $('ranked-info').textContent = `Three rooms, 60 seconds each.${best('sprint-1')}`;
-    $('daily-info').textContent = `Today: ${today.modifiers.map((m) => m.name).join(', ')}.${best(today.board)}`;
-    const next = TOYS.find((t) => saved.lifetime < t.price);
-    $('free-info').textContent = `No clock. ${next ? `${next.name} at ${money(next.price)} of lifetime damage (${money(saved.lifetime)} so far).` : `Everything unlocked. ${touch ? 'Switch gravity from the pause screen.' : 'G switches gravity.'}`}`;
+    const today = daily(), bestOf = (board: string, show = money) => (saved.best[board] ? ` Your best: ${show(saved.best[board])}${ranks[board] ? `, ${place(ranks[board])}` : ''}.` : '');
+    const list = (words: string[]) => new Intl.ListFormat('en').format(words);
+    $('ranked-info').textContent = `${list(ranked('').rooms.map((id) => PLANS[id].label))}. 60 seconds each.${bestOf(ranked('').board)}`;
+    $('daily-info').textContent = `${list(today.rooms.map((id) => PLANS[id].label))} with ${list(today.modifiers.map((m) => m.name))}.${bestOf(today.board)}`;
+    $('marathon-info').textContent = `All eight rooms, 45 seconds each.${bestOf('marathon')}`;
+    for (const { id, text } of MINIS) $(`${id}-info`).textContent = `${text}${bestOf(`${id}-${where.value}`, id === 'speed' ? stopwatch : money)}`;
+    const next = UNLOCKS.find((u) => saved.lifetime < u.price);
+    $('free-info').textContent = next ? `No clock. Next: ${next.name} at ${money(next.price)} of lifetime damage (${money(saved.lifetime)} so far).` : 'No clock. Everything is unlocked.';
+    $('skins').replaceChildren(...UNLOCKS.filter((u) => u.skin).map((u) => {
+      const owned = saved.lifetime >= u.price, on = owned && saved.skins.includes(u.id), button = document.createElement('button');
+      button.textContent = owned ? u.name : `${u.name}, ${money(u.price)}`;
+      button.disabled = !owned;
+      button.ariaPressed = String(on);
+      button.onclick = () => { save({ skins: on ? saved.skins.filter((id) => id !== u.id) : [...saved.skins, u.id] }); wear(); showMenu(); };
+      return button;
+    }));
   };
+  where.onchange = showMenu;
   type Start = (pass?: api.Ticket) => Run;
   let last: [Start, ('ranked' | 'daily')?] | undefined, starting = false;
   const play = async (make: Start, mode?: 'ranked' | 'daily') => {
@@ -204,14 +242,17 @@ async function main() {
   };
   $('ranked').onclick = () => play((pass) => ranked(pass?.seed ?? crypto.randomUUID()), 'ranked');
   $('daily').onclick = () => play((pass) => daily(pass?.board.slice('daily-'.length)), 'daily');
-  $('rooms').replaceChildren(...ROOMS.map((id) => Object.assign(document.createElement('button'), { textContent: PLANS[id].label, disabled: true, onclick: () => play(() => free(id, saved.lifetime)) })));
+  $('marathon').onclick = () => play(() => marathon(crypto.randomUUID()));
+  for (const { id } of MINIS) $(id).onclick = () => { const room = where.value; void play(() => mini(id, room, crypto.randomUUID())); };
+  $('free').onclick = () => { const room = where.value; void play(() => free(room, saved.lifetime)); };
+  $('snap').onclick = () => void game.snap();
+  $('leave').onclick = async () => { keys.clear(); readKeys(); fingers.clear(); $('leave').blur(); game.shoot(false); await capture(); if (!touch && !locked()) game.pause(true); };
   $('resume').onclick = async () => {
     $('resume').textContent = 'One moment';
     await capture();
     $('resume').textContent = 'Keep smashing';
     game.pause(false);
   };
-  $('gravity').onclick = () => { game.toggleMoon(); $('resume').click(); };
   $('finish').onclick = () => game.finish();
   const home = async () => { await game.menu(); showMenu(); void refresh(); };
   $('quit').onclick = $('home').onclick = home;
@@ -244,7 +285,7 @@ async function main() {
     tell('Deleted.');
   };
 
-  const setting = (id: 'volume' | 'music' | 'shake' | 'flashes', apply: () => void) => {
+  const setting = (id: 'volume' | 'music' | 'shake' | 'flashes' | 'shots', apply: () => void) => {
     const input = $<HTMLInputElement>(id), box = input.type === 'checkbox';
     if (box) input.checked = saved[id] as boolean; else input.value = String(saved[id]);
     input.oninput = () => { save({ [id]: box ? input.checked : Number(input.value) }); apply(); };
@@ -269,6 +310,7 @@ async function main() {
   $<HTMLInputElement>('own').onchange = (e) => { const input = e.target as HTMLInputElement; music.add(input.files ?? []); input.value = ''; };
   setting('shake', () => { effects.shaking = saved.shake; });
   setting('flashes', () => { effects.flashing = saved.flashes; });
+  setting('shots', () => {});
   // The same settings can be changed while paused.
   new MutationObserver(() => { const place = document.body.classList.contains('at-pause') ? $('pause') : $('menu'); if ($('settings').parentElement !== place) place.insertBefore($('settings'), place === $('menu') ? $('note') : null); }).observe(document.body, { attributeFilter: ['class'] });
 
@@ -283,10 +325,11 @@ async function main() {
   };
   view.renderer.setAnimationLoop(frame);
   void sound.prepare();
+  game.film.load(limbs.model.getObjectByName('boot') as Mesh).catch((err) => console.warn(err));
   // Songs only start loading once the first room can be played.
   music.load(asset).catch((err) => { console.warn(err); music.onChange(); });
-  document.querySelectorAll<HTMLButtonElement>('#menu button').forEach((b) => (b.disabled = false));
-  if (import.meta.env.DEV) Object.assign(window, { rage: { marks, physics, view, player, hands, effects, sound, music, kit, frame, game, runs: { ranked, daily, free }, get level() { return game.level; }, get props() { return game.level.props; } } });
+  document.querySelectorAll<HTMLButtonElement>('#menu .mode').forEach((b) => (b.disabled = false));
+  if (import.meta.env.DEV) Object.assign(window, { rage: { marks, physics, view, player, hands, effects, sound, music, kit, frame, game, runs: { ranked, daily, free, marathon, mini }, get level() { return game.level; }, get props() { return game.level.props; } } });
 }
 
 main().catch((err) => { console.error(err); $('oops').textContent = 'The room could not load. Check your connection and refresh the page.'; });

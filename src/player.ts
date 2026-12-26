@@ -15,6 +15,8 @@ export class Player {
   intent: Intent = { x: 0, z: 0, run: false, jump: false, crouch: false };
   speed = 0;
   grounded = false;
+  /** Stands still and looks straight on, while shown from outside. */
+  still = false;
   /** How well the feet hold; ice is about 0.15. */
   hold = 1;
   /** Set while the way out is open, so the player can walk through it. */
@@ -48,6 +50,7 @@ export class Player {
   }
 
   look(dx: number, dy: number) {
+    if (this.still) return;
     this.yaw -= dx;
     this.pitch = Math.max(-1.5, Math.min(1.5, this.pitch - dy));
   }
@@ -57,7 +60,7 @@ export class Player {
 
   step(h: number) {
     const { controller } = this;
-    if (h === 0 || !controller) return;
+    if (h === 0 || !controller || this.still) return;
     const { x, z, run, crouch } = this.intent;
     this.resize(crouch);
     const length = Math.max(1, Math.hypot(x, z));
@@ -68,7 +71,7 @@ export class Player {
     this.velocity.x += (wantX - this.velocity.x) * grip;
     this.velocity.z += (wantZ - this.velocity.z) * grip;
     if (this.grounded) this.velocity.y = this.intent.jump ? 4.4 : -0.5;
-    else this.velocity.y += this.physics.world.gravity.y * h;
+    else this.velocity.y += Math.max(-9.81, Math.min(-2.6, this.physics.world.gravity.y)) * h; // feet stay out of a gravity pulse
     controller.computeColliderMovement(this.collider, { x: this.velocity.x * h, y: this.velocity.y * h, z: this.velocity.z * h },
       RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, this.solid);
     const move = controller.computedMovement(), p = this.body.translation();
@@ -87,7 +90,7 @@ export class Player {
 
   /** Pushes loose things along the floor. The engine's own version also presses down and can fire light objects through it. */
   private shove(controller: KinematicCharacterController, x: number, z: number, pace: number) {
-    if (x === 0 && z === 0) return;
+    if ((x === 0 && z === 0) || this.physics.frozen) return;
     for (let i = 0; i < controller.numComputedCollisions(); i++) {
       const hit = controller.computedCollision(i), body = hit?.collider?.parent();
       if (!hit || !body?.isDynamic()) continue;

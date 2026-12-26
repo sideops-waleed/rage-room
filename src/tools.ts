@@ -1,5 +1,5 @@
 import type { Collider, RigidBody } from '@dimforge/rapier3d-simd-compat';
-import { BufferAttribute, BufferGeometry, DoubleSide, type Group, Matrix4, Mesh, MeshBasicMaterial, type PerspectiveCamera, Quaternion, Vector2, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, DoubleSide, type Group, Matrix4, Mesh, MeshBasicMaterial, type Object3D, type PerspectiveCamera, Quaternion, Vector2, Vector3 } from 'three';
 import { type Cut, type Physics, RAPIER, type Target } from './physics.ts';
 import type { Player } from './player.ts';
 
@@ -14,6 +14,10 @@ export type Tool = {
   left?: number;
   /** Fires instead of swinging. */
   shot?: boolean;
+  /** Let go of low down at the end of an underarm swing. */
+  roll?: boolean;
+  /** Sends what it hits flying this many times faster. */
+  launch?: number;
   /** Edged tools part an object along the plane of the swing. */
   blade?: boolean;
   /** Extra effect on some materials. */
@@ -23,31 +27,35 @@ export type Tool = {
 };
 
 export type Limbs = { glove: Mesh; fist: Mesh; sleeve: Mesh; boot: Mesh };
-export type Strike = { point: Vector3; direction: Vector3; energy: number; tool: Tool; target?: Target; broke: boolean; stopped: boolean };
+export type Strike = { point: Vector3; direction: Vector3; energy: number; tool: Tool; target?: Target; broke: boolean; stopped: boolean; critical: boolean };
 type Pose = { at: Vector3; turn: Quaternion };
 
 const clamp = (x: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
 const smooth = (x: number) => { const t = clamp(x); return t * t * (3 - 2 * t); };
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
+const WRIST = new Vector3(0.036, -0.005, 0.105); // in glove space
 const MAX_SPEED = 9, MAX_SPIN = 14;
 const SHOULDER = new Vector3(0.03, -0.21, 0), ARM = 0.5;
 const WINDUP = 0.45, QUICKEST = 0.13; // seconds to full power, and the least a tap gets
 const CONTACT = 0.6; // share of the swing at which the head passes the crosshair
 const SMEAR = 26, SMEAR_TIME = 0.085;
 const FLICK = 0.05; // radians turned within about a tenth of a second that count as a flick
+const NEXT_BALL = 0.75; // seconds before another ball is in hand
 const REACH_TIME = 0.34; // seconds the free hand is out to open or switch something
 const KICK = 0.42, KICK_LANDS = 0.13;
+const SWEET = 0.24, CRITICAL = 2.4, REST = 6; // seconds after full power in which letting go is critical, what it multiplies the blow by, and seconds until the next one
+const TOSS = 0.36, FOLLOW = 0.3; // seconds from winding up a throw to letting go, and until the hands come back
 
 /** Knocks a body away. An off-centre blow on something thin would otherwise spin it fast enough to dig through the floor. */
-function knock(body: RigidBody, direction: Vector3, impulse: number, point: Vector3) {
-  body.applyImpulseAtPoint(direction.clone().multiplyScalar(Math.min(impulse, body.mass() * MAX_SPEED)), point, true);
+function knock(body: RigidBody, direction: Vector3, impulse: number, point: Vector3, launch = 1) {
+  body.applyImpulseAtPoint(direction.clone().multiplyScalar(Math.min(impulse, body.mass() * MAX_SPEED) * launch), point, true);
   const w = body.angvel(), spin = Math.hypot(w.x, w.y, w.z), slow = MAX_SPIN / spin;
   if (spin > MAX_SPIN) body.setAngvel({ x: w.x * slow, y: w.y * slow, z: w.z * slow }, true);
 }
 
 /** Rotation that points +Y along `up` and turns +X as close to `edge` as it will go. */
-function frame(up: Vector3, edge: Vector3): Quaternion {
+export function frame(up: Vector3, edge: Vector3): Quaternion {
   const y = up.clone().normalize(), x = edge.clone().addScaledVector(y, -edge.dot(y)).normalize();
   return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(x, y, new Vector3().crossVectors(x, y)));
 }
@@ -58,7 +66,22 @@ export class Hands {
   held?: RigidBody;
   onStrike: (strike: Strike) => void = () => {};
   onSwing: (tool: Tool, charge: number) => void = () => {};
-  onShoot: (from: Vector3, along: Vector3) => void = () => {};
+  onShoot: (from: Vector3, along: Vector3, speed: number, tool: Tool) => void = () => {};
+  /** Every blow, kick, throw and shot. */
+  onSpend: () => void = () => {};
+  /** Tied hands cannot start anything new. */
+  tied = false;
+  /** Asked just before a throw or a critical blow. Answering yes shows it from outside, so a throw gets its full wind-up. */
+  onShow: (what: 'throw' | 'critical', at: Vector3) => boolean = () => false;
+  /** A press while the player is seen from outside. */
+  onSkip: () => void = () => {};
+  critical = false;
+  private tired = 0;
+  private tossing = -1;
+  private after = 0;
+  private thrown?: RigidBody;
+  private lent = false;
+  private grips = [new Vector3(), new Vector3()];
   private hidden = false;
   private wait = 0;
   private back = 0;
@@ -112,11 +135,15 @@ export class Hands {
 
   /** Empties the hands before the room changes. */
   reset() {
-    this.held = undefined;
+    this.held = this.physics.carried = undefined;
+    this.tied = false;
     this.aimedAt = undefined;
     this.struck.clear();
     this.phase = 'idle';
     this.kicking = KICK;
+    this.critical = false;
+    this.tossing = -1;
+    this.after = this.tired = 0;
   }
 
   equip(tool: Tool) {
@@ -135,16 +162,43 @@ export class Hands {
     if (this.tool.model) this.tool.model.visible = on;
   }
 
+  /** Hangs the tool and gloves on something other than the screen, where the player is seen from outside. */
+  lend(to: Object3D, lent: boolean) {
+    this.lent = lent;
+    to.add(this.smear, ...this.arms.flatMap((a) => [a.hand, a.bare]));
+    if (this.tool.model) to.add(this.tool.model);
+    for (const { sleeve } of this.arms) sleeve.visible = !lent && !this.hidden;
+  }
+  /** Where the sleeves end, right first, seen from the player's eyes. */
+  wrists() { return this.arms.map(({ hand, bare }) => WRIST.clone().applyMatrix4((hand.visible ? hand : bare).matrix)); }
+  /** 0 to 1 while winding up, then 2 as long as letting go would be critical. */
+  get sweet() {
+    if (this.phase !== 'wind' || this.tired > 0 || this.tool.shot || this.tool.roll) return 0;
+    return this.clock < WINDUP ? this.clock / WINDUP : this.clock < WINDUP + SWEET ? 2 : 0;
+  }
+
   private shoot() {
     if (this.wait > 0) return;
     // The muzzle sits low and to the right, so it aims at a point the eye is looking at.
     const from = this.camera.localToWorld(new Vector3(0.18, -0.3, -0.75)), along = this.camera.localToWorld(new Vector3(0, 0.12, -5)).sub(from).normalize();
     this.wait = 0.55;
     this.back = 1;
-    this.onShoot(from, along);
+    this.onSpend();
+    this.onShoot(from, along, 19, this.tool);
+  }
+
+  /** Lets the ball go along the floor, or up in an arc when the player looks up. */
+  private bowl() {
+    const from = this.camera.localToWorld(this.pose.at.clone()), along = this.camera.getWorldDirection(new Vector3());
+    from.y = Math.max(this.player.feet + 0.13, from.y);
+    along.setY(Math.max(-0.02, along.y)).normalize();
+    this.wait = NEXT_BALL;
+    this.onShoot(from, along, 4 + 8 * this.charge, this.tool);
   }
 
   press() {
+    if (this.lent) { this.onSkip(); return; }
+    if (this.tied || (this.tool.roll && this.wait > 0 && !this.held)) return;
     if (this.held) { this.throw(); return; }
     if (this.tool.shot) { this.shoot(); return; }
     if (this.phase === 'strike') return;
@@ -169,6 +223,9 @@ export class Hands {
     // The flick turns the view too, so strike what was under the crosshair before it, unless the player has turned right away.
     if (this.aimed.clone().sub(camera.position).angleTo(camera.getWorldDirection(new Vector3())) > 0.65) this.measure();
     this.charge = clamp(this.clock / WINDUP, 0.4, 1);
+    const aim = this.aimedAt?.isValid() ? this.physics.targets.get(this.aimedAt.handle) : undefined;
+    this.critical = this.sweet === 2 && !!aim && aim.kind !== 'plaster';
+    if (this.critical) { this.tired = REST; this.onShow('critical', this.aimed); }
     this.flick.copy(this.way());
     this.phase = 'strike';
     this.clock = this.shown = 0;
@@ -177,6 +234,7 @@ export class Hands {
     this.struck.clear();
     this.begin.at.copy(this.pose.at);
     this.begin.turn.copy(this.pose.turn);
+    this.onSpend();
     this.onSwing(this.tool, this.charge);
   }
 
@@ -202,6 +260,12 @@ export class Hands {
     const { length } = this.tool, way = winding ? this.way() : this.flick;
     const target = winding ? new Vector3(0, 0, -ARM - length) : this.camera.worldToLocal(this.aimed.clone());
     target.z = Math.min(target.z, -0.45);
+    if (this.tool.roll) {
+      const back = new Vector3(0.3, -0.5, 0.1);
+      out.at.copy(back).lerp(new Vector3(0.1, -0.55, -0.85), smooth(x / CONTACT)).lerp(new Vector3(0.06, -0.14, -0.8), smooth((x - CONTACT) / (1 - CONTACT)));
+      out.at.y -= Math.sin(Math.PI * clamp(x / CONTACT)) * 0.14;
+      return out;
+    }
     if (!this.tool.model) return this.jab(x, target, way, out, winding);
     const middle = SHOULDER.clone().add(new Vector3(0, 0, -ARM));
     const ahead = target.clone().sub(middle), far = ahead.length();
@@ -254,10 +318,18 @@ export class Hands {
   step(h: number) {
     if (h === 0) return;
     if (this.held) this.carry(h);
+    if (this.after > 0) this.after -= h;
     if (this.kicking < KICK) { const before = this.kicking; this.kicking += h; if (before < KICK_LANDS && this.kicking >= KICK_LANDS) this.landKick(); }
     if (this.phase === 'wind' && this.flick.length() < FLICK) this.measure();
     if (this.phase === 'wind' && this.released && this.clock >= QUICKEST) this.strike();
     if (this.phase !== 'strike') return;
+    if (this.tool.roll) {
+      const { time } = this.tool, ready = this.clock < time * CONTACT;
+      this.clock += h;
+      if (ready && this.clock >= time * CONTACT) { this.struckPose(this.clock, this.pose); this.bowl(); }
+      if (this.clock >= time) { this.phase = 'recover'; this.clock = 0; }
+      return;
+    }
     const { time, speed, mass, half, size, length, model } = this.tool, { world } = this.physics;
     const shape = half ? new RAPIER.Capsule(half, size) : new RAPIER.Ball(size), next: Pose = { at: new Vector3(), turn: new Quaternion() };
     const steps = 8;
@@ -280,9 +352,9 @@ export class Hands {
       });
       if (!found) continue;
       const pace = speed * this.charge * this.power * Math.sin(Math.PI * clamp(x * 0.75 + 0.05));
-      this.land(found.collider, from.at.clone().addScaledVector(move, found.time_of_impact), move.normalize(), 0.5 * mass * pace * pace, here.turn);
+      this.land(found.collider, from.at.clone().addScaledVector(move, found.time_of_impact), move.normalize(), 0.5 * mass * pace * pace * (this.critical ? CRITICAL : 1), here.turn);
     }
-    if (this.phase === 'strike' && this.clock >= time) { this.phase = 'recover'; this.clock = 0; }
+    if (this.phase === 'strike' && this.clock >= time) { this.phase = 'recover'; this.clock = 0; this.critical = false; }
   }
 
   private land(collider: Collider, head: Vector3, sweep: Vector3, energy: number, turn: Quaternion) {
@@ -294,17 +366,17 @@ export class Hands {
     const target = this.physics.targets.get(collider.handle);
     const mass = body?.isDynamic() ? body.mass() : Infinity;
     this.physics.by = tool.name;
-    if (body?.isDynamic()) { this.physics.sent.set(body.handle, tool.name); knock(body, direction, Math.sqrt(2 * energy * tool.mass) * 0.8, point); }
+    if (body?.isDynamic()) { this.physics.sent.set(body.handle, tool.name); if (tool.launch) body.enableCcd(true); knock(body, tool.launch ? direction.clone().setY(direction.y + 0.22).normalize() : direction, Math.sqrt(2 * energy * tool.mass) * 0.8, point, tool.launch); }
     const cut: Cut | undefined = tool.blade ? { normal: new Vector3(0, 0, 1).applyQuaternion(turn) } : undefined;
-    const broke = target?.hit(point, direction, energy * (tool.bonus?.[target.kind] ?? 1), cut) ?? false;
+    const broke = !!target && this.physics.strike(target, point, direction, energy * (tool.bonus?.[target.kind] ?? 1), cut);
     // Light or shattered things barely slow the swing; heavy ones stop it dead.
     this.power *= broke ? 0.78 : tool.mass / (tool.mass + Math.min(mass, 200) * 0.6);
     const stopped = this.power < 0.3;
-    this.onStrike({ point, direction, energy, tool, target, broke, stopped });
-    if (stopped) { this.phase = 'recoil'; this.stop = this.clock; this.clock = 0; }
+    this.onStrike({ point, direction, energy, tool, target, broke, stopped, critical: this.critical });
+    if (stopped) { this.phase = 'recoil'; this.stop = this.clock; this.clock = 0; this.critical = false; }
   }
 
-  kick() { if (this.kicking >= KICK) this.kicking = 0; }
+  kick() { if (this.kicking >= KICK && !this.lent && !this.tied) { this.kicking = 0; this.onSpend(); } }
 
   private landKick() {
     const from = this.camera.position.clone(), ahead = this.camera.getWorldDirection(new Vector3());
@@ -317,8 +389,8 @@ export class Hands {
     this.physics.by = 'Kick';
     if (body?.isDynamic()) { this.physics.sent.set(body.handle, 'Kick'); knock(body, push, 130, at); }
     const target = this.physics.targets.get(found.collider.handle);
-    const broke = target?.hit(at, push, 90) ?? false;
-    this.onStrike({ point: at, direction: push, energy: 90, tool: this.tool, target, broke, stopped: !broke });
+    const broke = !!target && this.physics.strike(target, at, push, 90);
+    this.onStrike({ point: at, direction: push, energy: 90, tool: this.tool, target, broke, stopped: !broke, critical: false });
   }
 
   /** What the player could take hold of right now. */
@@ -332,11 +404,13 @@ export class Hands {
 
   /** Opens, closes or switches what the player looks at, or picks it up. Lets go of anything already held. */
   grab() {
+    if (this.lent) return;
     if (this.held) { this.drop(); return; }
     const { target, body } = this.facing();
     if (target?.use?.()) { this.reaching = REACH_TIME; return; }
     if (!body?.isDynamic() || body.mass() > 40) return;
-    this.held = body;
+    if (this.tied) return;
+    this.held = this.physics.carried = body;
     this.phase = 'idle';
     body.setGravityScale(0, true);
     body.enableCcd(true);
@@ -344,8 +418,16 @@ export class Hands {
 
   private carry(h: number) {
     const body = this.held!;
-    if (!body.isValid()) { this.held = undefined; return; }
+    if (!body.isValid()) { this.held = this.physics.carried = undefined; this.tossing = -1; return; }
     const at = this.camera.localToWorld(new Vector3(0.05, -0.2, -1.05)), p = body.worldCom();
+    if (this.tossing >= 0) {
+      this.tossing += h;
+      if (this.tossing >= TOSS) { this.letGo(); return; }
+      // Straight along the path of the arms; a soft pull would lag too far behind.
+      const v = this.tossPath(this.tossing / TOSS).sub(new Vector3(p.x, p.y, p.z)).multiplyScalar(0.35 / h).clampLength(0, 14);
+      body.setLinvel(v, true);
+      return;
+    }
     const gap = at.sub(new Vector3(p.x, p.y, p.z));
     if (gap.length() > 2) { this.drop(); return; }
     // Heavy things lag behind the hands and swing about more.
@@ -355,12 +437,38 @@ export class Hands {
     body.setAngvel({ x: w.x * 0.9, y: w.y * 0.9, z: w.z * 0.9 }, true);
   }
 
-  drop() { if (this.held?.isValid()) this.held.setGravityScale(1, true); this.held = undefined; }
+  drop() { if (this.held?.isValid()) this.held.setGravityScale(1, true); this.held = this.physics.carried = undefined; }
+
+  /** Back over the shoulders, then forward. Light things go from one hand, beside the head. */
+  private tossPath(t: number) {
+    const light = this.held!.mass() < 1.6, hold = new Vector3(0.05, -0.2, -1.05), back = light ? new Vector3(0.36, 0.2, 0.16) : new Vector3(0.02, 0.42, 0), out = light ? new Vector3(0.12, 0.12, -0.72) : new Vector3(0.02, 0.2, -0.85);
+    const at = t < 0.62 ? hold.lerp(new Vector3(0.4, 0.15, -0.5), Math.sin(Math.min(1, t / 0.62) * Math.PI) * 0.35).lerp(back, smooth(t / 0.62)) : back.lerp(out, ((t - 0.62) / 0.38) ** 1.6);
+    return this.camera.localToWorld(at);
+  }
 
   throw() {
+    if (!this.held?.isValid()) { this.drop(); return; }
+    const p = this.held.worldCom();
+    this.phase = 'idle';
+    if (!this.onShow('throw', new Vector3(p.x, p.y, p.z))) { this.letGo(); return; }
+    this.tossing = 0;
+    this.clearOfThings(true); // or it would catch on every lamp behind the player
+  }
+
+  private clearOfThings(on: boolean) { const b = this.held; if (b?.isValid()) for (let i = 0; i < b.numColliders(); i++) b.collider(i).setCollisionGroups(on ? 0 : 0xffffffff); }
+
+  /** What was thrown last, for as long as it exists. */
+  get flying() { return this.thrown?.isValid() ? this.thrown : undefined; }
+
+  private letGo() {
     const body = this.held;
+    if (this.tossing >= 0) this.clearOfThings(false);
     this.drop();
+    this.tossing = -1;
     if (!body?.isValid()) return;
+    this.thrown = body;
+    this.after = FOLLOW;
+    this.onSpend();
     this.physics.sent.set(body.handle, 'Throw');
     const v = this.camera.getWorldDirection(new Vector3()).multiplyScalar(Math.min(17, 34 / Math.sqrt(body.mass() + 1.2)));
     body.setLinvel({ x: v.x, y: v.y + 0.8, z: v.z }, true);
@@ -372,7 +480,9 @@ export class Hands {
   view(dt: number, frozen: boolean) {
     const { tool, pose } = this, { model, time } = tool;
     if (this.hidden) return;
+    if (this.tool.roll && this.wait > 0 && this.wait <= dt) { pose.at.set(0.3, -0.95, -0.35); this.phase = 'idle'; }
     this.wait -= dt;
+    this.tired -= dt;
     this.back *= Math.exp(-dt * 7);
     this.time += dt;
     this.reaching = Math.max(0, this.reaching - dt);
@@ -410,7 +520,7 @@ export class Hands {
     const jolt = frozen ? 0.004 : 0;
     const at = pose.at.clone().add(new Vector3(Math.sin(this.time * 310) * jolt, Math.cos(this.time * 270) * jolt, 0));
     if (model) {
-      model.visible = !this.held;
+      model.visible = !this.held && this.after <= 0 && !(tool.roll && this.wait > 0);
       model.position.copy(at);
       model.quaternion.copy(pose.turn);
     }
@@ -437,6 +547,7 @@ export class Hands {
       out.turn.copy(frame(new Vector3(-0.06 + this.sway.x, 0.09 + this.back * 0.25 + this.sway.y, -1), new Vector3(0.65, 0.75, 0)));
       return;
     }
+    if (this.tool.roll) { out.at.set(0.14 + bobX + this.sway.x, -0.34 + bobY + this.sway.y, -0.52); return; }
     out.at.set(0.2 + bobX + this.sway.x, -0.3 - heavy * 0.03 + bobY + this.sway.y, -0.58 + this.crowd * 0.2);
     const up = new Vector3(mix(-0.28, 0.1, heavy) + this.sway.x * 2.2, 1, mix(-0.55, -0.35, heavy) + this.crowd * 0.75 + this.sway.y * 2.2);
     out.turn.copy(frame(up, new Vector3(-0.75, 0, -1)));
@@ -444,11 +555,14 @@ export class Hands {
 
   private drawArms(at: Vector3) {
     const { tool, pose, held } = this, along = new Vector3(0, 1, 0).applyQuaternion(pose.turn);
+    if (held?.isValid()) this.hold(held);
     for (const arm of this.arms) {
       const { side, hand, bare, sleeve } = arm, striking = !tool.model && side === this.side;
       const grip = new Vector3(), y = new Vector3();
       let shut = bare;
-      if (held) { grip.set(0.05 + side * 0.24, -0.33, -0.72); y.set(-side * 0.5, 0.6, -0.6); }
+      if (held) { grip.copy(this.grips[side === 1 ? 0 : 1]); y.set(-side * 0.5, 0.6, -0.6); }
+      else if (this.after > 0) { const t = 1 - this.after / FOLLOW; grip.set(side * 0.2 - t * 0.1, mix(0.08, -0.42, smooth(t)), mix(-0.8, -0.5, t)); y.set(-side * 0.4, 0.7, -0.5); }
+      else if (tool.roll) { const open = side === 1 || (this.phase !== 'strike' && this.wait <= 0); if (open) grip.copy(at).add(new Vector3(side * 0.1, -0.03, 0.045)); else grip.set(-0.27, -0.36, -0.34); y.set(-side * 0.5, 0.6, -0.6); }
       else if (!tool.model) {
         if (striking) { grip.copy(at); y.copy(along); }
         else { grip.set(0.2 * side + this.sway.x * 0.6, -0.27 + this.sway.y * 0.6 + Math.sin(this.time * 1.7) * 0.004, -0.36); y.set(-0.3 * side, 1, 0); }
@@ -464,11 +578,27 @@ export class Hands {
       shut.quaternion.copy(frame(y, new Vector3().crossVectors(y, back)));
       shut.scale.set(side, 1, 1);
       shut.updateMatrix();
-      const wrist = new Vector3(0.036, -0.005, 0.105).applyMatrix4(shut.matrix);
+      const wrist = WRIST.clone().applyMatrix4(shut.matrix);
       sleeve.position.copy(wrist);
+      sleeve.visible = !this.lent;
       sleeve.scale.z = Math.max(1, elbow.distanceTo(wrist) / 0.34);
       sleeve.quaternion.setFromUnitVectors(new Vector3(0, 0, 1), elbow.sub(wrist).normalize());
     }
+  }
+
+  /** Puts the hands on the surface of what is carried. */
+  private hold(body: RigidBody) {
+    const p = body.worldCom(), middle = new Vector3(p.x, p.y, p.z), right = new Vector3(1, 0, 0).transformDirection(this.camera.matrixWorld), light = this.tossing >= 0 && body.mass() < 1.6;
+    this.grips.forEach((grip, i) => {
+      if (light && i) { grip.lerp(new Vector3(-0.16, -0.08, -0.52), 0.25); return; }
+      const from = middle.clone().addScaledVector(right, i ? -0.7 : 0.7);
+      let near = Infinity;
+      for (let k = 0; k < body.numColliders(); k++) {
+        const on = body.collider(k).projectPoint(from, true)?.point, far = on ? Math.hypot(on.x - from.x, on.y - from.y, on.z - from.z) : Infinity;
+        if (on && far < near) { near = far; grip.set(on.x, on.y, on.z); }
+      }
+      if (near < Infinity) this.camera.worldToLocal(grip);
+    });
   }
 
   private drawLeg() {
@@ -490,7 +620,7 @@ export class Hands {
   private drawSmear() {
     const { tool, smear } = this, { length, half, time } = tool;
     const fade = 1 - this.smearAge / 0.09;
-    smear.visible = !!tool.model && fade > 0 && this.phase !== 'wind' && this.phase !== 'idle';
+    smear.visible = !!tool.model && !tool.roll && fade > 0 && this.phase !== 'wind' && this.phase !== 'idle';
     if (!smear.visible) return;
     const position = smear.geometry.attributes.position as BufferAttribute, colour = smear.geometry.attributes.color as BufferAttribute;
     const end = this.phase === 'strike' ? this.shown : this.phase === 'recoil' ? this.stop : time, p: Pose = { at: new Vector3(), turn: new Quaternion() };

@@ -1,11 +1,11 @@
-import { BatchedMesh, BoxGeometry, type BufferGeometry, Color, CylinderGeometry, Group, type Material, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, Vector2, Vector3 } from 'three';
+import { BatchedMesh, BoxGeometry, type BufferGeometry, Color, CylinderGeometry, Group, type Material, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion, RepeatWrapping, Vector2, Vector3 } from 'three';
 import type { Collider } from '@dimforge/rapier3d-simd-compat';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { glassLook, surfaceMaterial } from '../assets.ts';
 import { Pane, ShardPool } from '../panes.ts';
 import { type Physics, RAPIER } from '../physics.ts';
-import { city, sign } from '../pictures.ts';
-import type { Hole, RoomPlan, Wall } from './plan.ts';
+import { city, sign, stars } from '../pictures.ts';
+import { type Hole, type RoomPlan, roofOf, type Wall } from './plan.ts';
 
 const COAT = 0.018, BACK = 0.022; // thickness of the wall covering, and how far behind its face the brick lies
 const THICK = 0.3, HALL = 1.5; // wall thickness and length of the passage behind the door
@@ -28,13 +28,15 @@ export type Shell = {
   group: Group;
   panels: Pane[];
   windows: Pane[];
+  /** Overhead, where the roof is glass. */
+  roof: Pane[];
   /** The passage behind the exit door: a steel shutter, and a light at its end. */
   exit?: { min: Vector3; max: Vector3; end: Vector3; light: MeshBasicMaterial; sign: MeshBasicMaterial; shutter: { mesh: Mesh; collider: Collider } };
 };
 
 /** Brick walls with a covering that breaks off, openings with frames, a floor and a ceiling. */
 export async function buildShell(plan: RoomPlan, physics: Physics, group: Group): Promise<Shell> {
-  const { width: w, depth: d, height: h } = plan.size, { world } = physics;
+  const { width: w, depth: d, height: h } = plan.size, { world } = physics, SKY = plan.ceiling.glass ? 2.5 : 0; // things can fly out through a glass roof
   const [brick, steel, floor, ceiling, trim, ...covers] = await Promise.all([
     surfaceMaterial('red_brick', 0xb9a08f), surfaceMaterial('metal_plate', 0x9a9da1, { metalness: 0.9 }), surfaceMaterial(plan.floor.surface, plan.floor.color, {}, plan.floor.gain), surfaceMaterial(plan.ceiling.surface, plan.ceiling.color, {}, plan.ceiling.gain),
     plan.trim.surface ? surfaceMaterial(plan.trim.surface, plan.trim.color) : new MeshStandardMaterial({ color: plan.trim.color, roughness: 0.45 }),
@@ -57,11 +59,11 @@ export async function buildShell(plan: RoomPlan, physics: Physics, group: Group)
 
   const openings: { min: Vector3; max: Vector3 }[] = [];
   const box = (a: Vector3, b: Vector3) => ({ min: a.clone().min(b), max: a.clone().max(b) });
-  physics.room = { min: new Vector3(-w / 2, 0, -d / 2), max: new Vector3(w / 2, h, d / 2), floor: plan.floor.kind, openings };
+  physics.room = { min: new Vector3(-w / 2, 0, -d / 2), max: new Vector3(w / 2, h + SKY, d / 2), floor: plan.floor.kind, openings };
 
   put(floor, new PlaneGeometry(w + 0.1, d + 0.1).rotateX(-Math.PI / 2), new Vector3(), undefined, plan.floor.tile);
   solid(new Vector3(w * 2, 2, d * 2), new Vector3(0, -1, 0));
-  solid(new Vector3(w * 2, 2, d * 2), new Vector3(0, h + 1 + (plan.ceiling.tiles ? 0.12 : 0), 0));
+  solid(new Vector3(w * 2, 2, d * 2), new Vector3(0, h + 1 + (plan.ceiling.tiles ? 0.12 : SKY), 0));
 
   // One picture of every whole panel per material, and a pool for the bits.
   const sheets = covers.map((material, i) => {
@@ -71,9 +73,9 @@ export async function buildShell(plan: RoomPlan, physics: Physics, group: Group)
     group.add(mesh);
     return { mesh, pool: new ShardPool(plan.walls[i].kind === 'wood' ? 260 : 520, material, group) };
   });
-  const panels: Pane[] = [], windows: Pane[] = [];
+  const panels: Pane[] = [], windows: Pane[] = [], roof: Pane[] = [];
   const glass = new MeshStandardMaterial({ ...glassLook, color: 0x0b1512, opacity: 0.12, envMapIntensity: 1.6 });
-  const splinters = new ShardPool(240, glass, group);
+  const splinters = new ShardPool(plan.ceiling.glass ? 1500 : 480, glass, group);
   let exit: Shell['exit'];
 
   for (const wall of ['n', 's', 'w', 'e'] as Wall[]) {
@@ -103,6 +105,15 @@ export async function buildShell(plan: RoomPlan, physics: Physics, group: Group)
       if (hole?.kind !== 'door') put(trim, new BoxGeometry(right - left, 0.1, 0.016), point((left + right) / 2, 0.05, 0.008), rotation);
       put(trim, new BoxGeometry(right - left, 0.07, 0.03), point((left + right) / 2, h - 0.035, 0.015), rotation);
     });
+    if (holes.some((o) => o.kind === 'window')) {
+      const wide = long + 10, map = city();
+      map.wrapS = RepeatWrapping;
+      map.repeat.x = wide / 9;
+      const view = new Mesh(new PlaneGeometry(wide, 5.6), new MeshBasicMaterial({ map, color: new Color(1.5, 1.5, 1.5) }));
+      view.position.copy(point(0, 1.5, -3));
+      view.quaternion.copy(rotation);
+      group.add(view);
+    }
     for (const o of holes) {
       openings.push(box(point(o.u - o.width / 2, o.sill - 0.05, 0.1), point(o.u + o.width / 2, o.sill + o.height, -40)));
       frame(o, o.u, point, rotation);
@@ -124,10 +135,6 @@ export async function buildShell(plan: RoomPlan, physics: Physics, group: Group)
       for (const s of [-1, 0, 1]) put(trim, new BoxGeometry(bar, oh, 0.05), point(u + s * (ow - bar) / 2, mid, -0.14), turn);
       for (const y of [sill + bar / 2 + 0.012, sill + oh - bar / 2]) put(trim, new BoxGeometry(ow, bar, 0.05), point(u, y, -0.14), turn);
       for (const s of [-1, 1]) windows.push(new Pane({ kind: 'glass', width: half, height: tall, thickness: 0.005, position: point(u + s * (half + bar) / 2, mid + 0.006, -0.14), rotation: turn, material: glass, tough: 8 }, physics, splinters, group));
-      const view = new Mesh(new PlaneGeometry(9, 5.6), new MeshBasicMaterial({ map: city(), color: new Color(1.5, 1.5, 1.5) }));
-      view.position.copy(point(u, 1.5, -3));
-      view.quaternion.copy(turn);
-      group.add(view);
       return;
     }
     // A short passage behind the door, dark until the way out opens.
@@ -170,6 +177,16 @@ export async function buildShell(plan: RoomPlan, physics: Physics, group: Group)
       const at = new Vector3(-w / 2 + (i + 0.5) * cx, h + 0.006, -d / 2 + (k + 0.5) * cz);
       panels.push(new Pane({ kind: 'plaster', width: cx - 0.02, height: cz - 0.02, thickness: 0.012, position: at, rotation: flat, material: ceiling, tile: over.tile, origin: new Vector2(at.x, at.z), tough: 14, sheet: tiles }, physics, pool, group));
     }
+  } else if (over.glass) {
+    // Steel bars with a pane in every gap, under the night sky.
+    const [nx, nz] = roofOf(plan), cx = w / nx, cz = d / nz, flat = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2);
+    const bar = (size: Vector3, at: Vector3) => { put(trim, new BoxGeometry(size.x, size.y, size.z), at); solid(size, at); };
+    for (let i = 0; i <= nx; i++) bar(new Vector3(0.06, 0.11, d), new Vector3(-w / 2 + i * cx, h + 0.03, 0));
+    for (let k = 0; k <= nz; k++) bar(new Vector3(w, 0.07, 0.05), new Vector3(0, h + 0.03, -d / 2 + k * cz));
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) roof.push(new Pane({ kind: 'glass', width: cx - 0.06, height: cz - 0.05, thickness: 0.006, position: new Vector3(-w / 2 + (i + 0.5) * cx, h + 0.04, -d / 2 + (k + 0.5) * cz), rotation: flat, material: glass, tough: 7 }, physics, splinters, group));
+    const night = new Mesh(new PlaneGeometry(70, 70).rotateX(Math.PI / 2), new MeshBasicMaterial({ map: stars(), color: new Color(1.6, 1.6, 1.6) }));
+    night.position.y = h + 11;
+    group.add(night);
   } else put(ceiling, new PlaneGeometry(w, d).rotateX(Math.PI / 2), new Vector3(0, h, 0), undefined, over.tile);
 
   if (plan.rug) {
@@ -182,5 +199,5 @@ export async function buildShell(plan: RoomPlan, physics: Physics, group: Group)
     mesh.castShadow = material === trim;
     group.add(mesh);
   }
-  return { group, panels, windows, exit };
+  return { group, panels, windows, roof, exit };
 }
